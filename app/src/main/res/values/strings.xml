@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">GymGo</string>
+    <string name="leke_accessibility_label">GymGo 乐刻快捷直达</string>
+    <string name="leke_accessibility_desc">仅在你点击 GymGo 顶栏的「开门码」或「扫一扫」按钮后的 8 秒内激活，用于自动点击乐刻首页的跳过开屏与目标按钮；平时完全休眠，不读取其他任何应用。</string>
+</resources>

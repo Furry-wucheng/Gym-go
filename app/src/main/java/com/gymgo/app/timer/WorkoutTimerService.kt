@@ -1,0 +1,290 @@
+package com.gymgo.app.timer
+
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.SystemClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Drift-free ForegroundService countdown timer.
+ * Uses [SystemClock.elapsedRealtime] as the single source of truth for [endElapsedRealtime],
+ * and registers an exact [AlarmManager] wake-up alarm so Doze mode never delays completion alerts.
+ */
+class WorkoutTimerService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.gymgo.app.timer.START"
+        const val ACTION_ADJUST = "com.gymgo.app.timer.ADJUST"
+        const val ACTION_STOP = "com.gymgo.app.timer.STOP"
+
+        const val EXTRA_DURATION_SEC = "extra_duration_sec"
+        const val EXTRA_LABEL = "extra_label"
+        const val EXTRA_MODE = "extra_mode"
+        const val EXTRA_LINKED_SET_ID = "extra_linked_set_id"
+        const val EXTRA_DELTA_MS = "extra_delta_ms"
+        const val EXTRA_TIMER_ID = "extra_timer_id"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        private const val ALARM_REQUEST_CODE = 2001
+
+        fun startRestTimer(context: Context, durationSec: Int, exerciseName: String) {
+            startTimer(
+                context = context,
+                durationSec = durationSec,
+                label = exerciseName,
+                mode = TimerMode.REST,
+                linkedSetId = null
+            )
+        }
+
+        fun startCardioTimer(context: Context, durationSec: Int, exerciseName: String, setId: Long) {
+            startTimer(
+                context = context,
+                durationSec = durationSec,
+                label = exerciseName,
+                mode = TimerMode.CARDIO,
+                linkedSetId = setId
+            )
+        }
+
+        private fun startTimer(
+            context: Context,
+            durationSec: Int,
+            label: String,
+            mode: TimerMode,
+            linkedSetId: Long?
+        ) {
+            val intent = Intent(context, WorkoutTimerService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_DURATION_SEC, durationSec.coerceAtLeast(1))
+                putExtra(EXTRA_LABEL, label)
+                putExtra(EXTRA_MODE, mode.name)
+                if (linkedSetId != null) putExtra(EXTRA_LINKED_SET_ID, linkedSetId)
+            }
+            context.startForegroundService(intent)
+        }
+
+        fun adjustTimer(context: Context, deltaMs: Long) {
+            val intent = Intent(context, WorkoutTimerService::class.java).apply {
+                action = ACTION_ADJUST
+                putExtra(EXTRA_DELTA_MS, deltaMs)
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun stopTimer(context: Context) {
+            val intent = Intent(context, WorkoutTimerService::class.java).apply {
+                action = ACTION_STOP
+            }
+            runCatching { context.startService(intent) }
+        }
+    }
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var monitorJob: Job? = null
+    private lateinit var notificationAdapter: TimerNotificationAdapter
+    private lateinit var alarmManager: AlarmManager
+    private lateinit var notificationManager: NotificationManager
+
+    override fun onCreate() {
+        super.onCreate()
+        notificationAdapter = DefaultTimerNotificationAdapter(this)
+        alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> {
+                val durationSec = intent.getIntExtra(EXTRA_DURATION_SEC, 90).coerceAtLeast(1)
+                val label = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifBlank { "训练" }
+                val modeName = intent.getStringExtra(EXTRA_MODE) ?: TimerMode.REST.name
+                val mode = runCatching { TimerMode.valueOf(modeName) }.getOrDefault(TimerMode.REST)
+                val linkedSetId = intent.getLongExtra(EXTRA_LINKED_SET_ID, -1L).takeIf { it > 0L }
+                beginTimer(durationSec, label, mode, linkedSetId)
+            }
+
+            ACTION_ADJUST -> {
+                val deltaMs = intent.getLongExtra(EXTRA_DELTA_MS, 0L)
+                adjustCurrentTimer(deltaMs)
+            }
+
+            ACTION_STOP -> {
+                cancelAndStop()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun beginTimer(durationSec: Int, label: String, mode: TimerMode, linkedSetId: Long?) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val durationMs = durationSec * 1000L
+        val snapshot = ActiveTimerSnapshot(
+            timerId = TimerStateHolder.allocateId(),
+            mode = mode,
+            label = label,
+            totalDurationMs = durationMs,
+            endElapsedRealtime = nowElapsed + durationMs,
+            endWallClockMillis = nowWall + durationMs,
+            linkedSetId = linkedSetId,
+            linkedExerciseName = label
+        )
+        notificationManager.cancel(DefaultTimerNotificationAdapter.FINISHED_NOTIFICATION_ID)
+        TimerStateHolder.update(snapshot)
+        scheduleExactAlarm(snapshot)
+
+        isRunning = true
+        val notification = notificationAdapter.buildOngoingNotification(snapshot)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID, notification)
+        }
+        startMonitorLoop(snapshot)
+    }
+
+    private fun adjustCurrentTimer(deltaMs: Long) {
+        val current = TimerStateHolder.activeTimer.value ?: return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val newRemaining = (current.remainingMs(nowElapsed) + deltaMs).coerceAtLeast(1000L)
+        val newTotal = (current.totalDurationMs + deltaMs).coerceAtLeast(newRemaining)
+        val updated = current.copy(
+            totalDurationMs = newTotal,
+            endElapsedRealtime = nowElapsed + newRemaining,
+            endWallClockMillis = nowWall + newRemaining
+        )
+        TimerStateHolder.update(updated)
+        scheduleExactAlarm(updated)
+        notificationManager.notify(
+            DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
+            notificationAdapter.buildOngoingNotification(updated)
+        )
+        startMonitorLoop(updated)
+    }
+
+    private fun startMonitorLoop(snapshot: ActiveTimerSnapshot) {
+        monitorJob?.cancel()
+        monitorJob = serviceScope.launch {
+            var lastNotifiedSec = ((snapshot.remainingMs() + 999L) / 1000L).toInt()
+            while (true) {
+                val active = TimerStateHolder.activeTimer.value ?: break
+                if (active.timerId != snapshot.timerId) break
+                val remaining = active.remainingMs()
+                if (remaining <= 0L) {
+                    TimerCompletionHandler.handleCompletion(
+                        context = applicationContext,
+                        timerId = active.timerId,
+                        label = active.label,
+                        mode = active.mode,
+                        linkedSetId = active.linkedSetId,
+                        plannedDurationSec = (active.totalDurationMs / 1000L).toInt()
+                    )
+                    break
+                }
+                val currentSec = ((remaining + 999L) / 1000L).toInt()
+                if (currentSec != lastNotifiedSec) {
+                    lastNotifiedSec = currentSec
+                    notificationManager.notify(
+                        DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
+                        notificationAdapter.buildOngoingNotification(active)
+                    )
+                }
+                // Align next wake-up right after the second boundary to avoid skipping ticks
+                val msToNextBoundary = ((remaining - 1L) % 1000L) + 15L
+                delay(msToNextBoundary.coerceIn(100L, 1000L))
+            }
+        }
+    }
+
+    private fun scheduleExactAlarm(snapshot: ActiveTimerSnapshot) {
+        val pendingIntent = buildAlarmPendingIntent(snapshot)
+        alarmManager.cancel(pendingIntent)
+        val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager.canScheduleExactAlarms()
+        } else {
+            true
+        }
+        if (canExact) {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                snapshot.endElapsedRealtime,
+                pendingIntent
+            )
+        } else {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                snapshot.endElapsedRealtime,
+                pendingIntent
+            )
+        }
+    }
+
+    private fun cancelAlarm() {
+        val intent = Intent(this, TimerAlarmReceiver::class.java)
+        val pi = PendingIntent.getBroadcast(
+            this,
+            ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )
+        if (pi != null) {
+            alarmManager.cancel(pi)
+            pi.cancel()
+        }
+    }
+
+    private fun buildAlarmPendingIntent(snapshot: ActiveTimerSnapshot): PendingIntent {
+        val intent = Intent(this, TimerAlarmReceiver::class.java).apply {
+            putExtra(EXTRA_TIMER_ID, snapshot.timerId)
+            putExtra(EXTRA_LABEL, snapshot.label)
+            putExtra(EXTRA_MODE, snapshot.mode.name)
+            putExtra(EXTRA_DURATION_SEC, (snapshot.totalDurationMs / 1000L).toInt())
+            snapshot.linkedSetId?.let { putExtra(EXTRA_LINKED_SET_ID, it) }
+        }
+        return PendingIntent.getBroadcast(
+            this,
+            ALARM_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun cancelAndStop() {
+        monitorJob?.cancel()
+        cancelAlarm()
+        TimerStateHolder.update(null)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        monitorJob?.cancel()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+}
