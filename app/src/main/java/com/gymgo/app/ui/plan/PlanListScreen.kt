@@ -552,8 +552,10 @@ private fun PlanCycleCard(
             ) {
                 OutlinedButton(
                     onClick = onEdit,
+                    modifier = Modifier.height(38.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, colors.outlineSubtle),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Edit,
@@ -567,8 +569,10 @@ private fun PlanCycleCard(
 
                 OutlinedButton(
                     onClick = onCopy,
+                    modifier = Modifier.height(38.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, colors.outlineSubtle),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ContentCopy,
@@ -668,7 +672,10 @@ private fun PlanEmptyState(
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
                     onClick = onImportStarter,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accentGreen,
                         contentColor = colors.onAccentGreen
@@ -678,7 +685,10 @@ private fun PlanEmptyState(
                 }
                 OutlinedButton(
                     onClick = onOpenPasteImport,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, colors.outlineSubtle)
                 ) {
                     Text("粘贴 JSON 导入", color = colors.accentBlue)
@@ -720,23 +730,30 @@ private fun ImportPlanJsonDialog(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = onPickFile,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.outlineSubtle),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("从文件导入", color = colors.accentBlue, maxLines = 1)
+                        Text("从文件导入", color = colors.accentBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = onLoadStarter,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp),
+                        shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.outlineSubtle),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text("加载4周示例计划", color = colors.accentGreen, maxLines = 1)
+                        Text("加载示例计划", color = colors.accentGreen, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 

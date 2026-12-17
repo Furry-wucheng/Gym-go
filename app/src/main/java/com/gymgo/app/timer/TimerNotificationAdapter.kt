@@ -13,7 +13,6 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import com.gymgo.app.MainActivity
 import com.gymgo.app.R
-import com.gymgo.app.domain.DateUtils
 
 interface TimerNotificationAdapter {
     fun ensureChannels()
@@ -36,7 +35,8 @@ class DefaultTimerNotificationAdapter(
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     companion object {
-        const val CHANNEL_ONGOING_ID = "gymgo_timer_ongoing"
+        const val CHANNEL_ONGOING_ID = "gymgo_timer_ongoing_v2"
+        private val LEGACY_ONGOING_IDS = listOf("gymgo_timer_ongoing")
         private val LEGACY_FINISHED_IDS = listOf(
             "gymgo_timer_finished",
             "gymgo_timer_done_sv_v2",
@@ -55,10 +55,16 @@ class DefaultTimerNotificationAdapter(
     }
 
     override fun ensureChannels() {
+        // Remove legacy high-importance ongoing channel so IMPORTANCE_DEFAULT takes effect
+        // (avoids Xiaomi/HyperOS heads-up & AOD popups on updates while staying eligible for Live Updates).
+        LEGACY_ONGOING_IDS.forEach { legacyId ->
+            runCatching { notificationManager.deleteNotificationChannel(legacyId) }
+        }
+
         val ongoingChannel = NotificationChannel(
             CHANNEL_ONGOING_ID,
             "训练倒计时",
-            NotificationManager.IMPORTANCE_HIGH
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             description = "显示组间休息或有氧实时倒计时"
             setSound(null, null)
@@ -111,7 +117,6 @@ class DefaultTimerNotificationAdapter(
     }
 
     override fun buildOngoingNotification(snapshot: ActiveTimerSnapshot): Notification {
-        ensureChannels()
         val openAppIntent = PendingIntent.getActivity(
             context,
             0,
@@ -140,8 +145,6 @@ class DefaultTimerNotificationAdapter(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val remainingSec = ((snapshot.remainingMs() + 999L) / 1000L).toInt()
-        val timeChip = DateUtils.formatDurationMmSs(remainingSec)
         val title = when (snapshot.mode) {
             TimerMode.REST -> "组间休息"
             TimerMode.CARDIO -> "有氧计时"
@@ -149,10 +152,10 @@ class DefaultTimerNotificationAdapter(
         val body = snapshot.label.ifBlank { "点击返回 GymGo" }
 
         // Android 16/17 (API 36+) native Live Updates path (NO RemoteViews allowed).
-        // HyperOS 4 Super Island displays shortCriticalText (<= 7 chars) in the compact pill
-        // instead of rendering the live chronometer, so we push the formatted countdown ("01:45")
-        // into shortCriticalText once per second (with setOnlyAlertOnce(true)) while keeping
-        // the native chronometer for expanded shade & AOSP devices.
+        // Intentionally omit setShortCriticalText(): in Android 16, static shortCriticalText
+        // overrides setUsesChronometer(true) in the collapsed status-bar chip/capsule.
+        // Leaving it unset lets SystemUI render and tick the countdown natively from endWallClockMillis
+        // with a single notify() call (zero per-second updates, zero lockscreen/AOD spam).
         if (Build.VERSION.SDK_INT >= 36) {
             val builder = Notification.Builder(context, CHANNEL_ONGOING_ID)
                 .setSmallIcon(R.drawable.ic_timer_notification)
@@ -167,7 +170,6 @@ class DefaultTimerNotificationAdapter(
                 .setChronometerCountDown(true)
                 .setWhen(snapshot.endWallClockMillis)
                 .setShowWhen(true)
-                .setShortCriticalText(timeChip)
                 .addAction(Notification.Action.Builder(null, "+15秒", plus15Intent).build())
                 .addAction(Notification.Action.Builder(null, "结束", stopIntent).build())
 
@@ -192,7 +194,7 @@ class DefaultTimerNotificationAdapter(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setUsesChronometer(true)

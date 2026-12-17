@@ -395,10 +395,12 @@ fun TodayScreen(
             item(key = "add_exercise_btn") {
                 OutlinedButton(
                     onClick = { showAddExerciseDefault = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, colors.accentGreen.copy(alpha = 0.45f)),
-                    contentPadding = PaddingValues(vertical = 11.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, tint = colors.accentGreen, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -717,7 +719,7 @@ private fun TodayTopBar(
                             imageVector = ScanFrameIcon,
                             contentDescription = "乐刻扫一扫",
                             tint = colors.textSecondary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(onClick = onOpenLekeDoor, modifier = Modifier.size(32.dp)) {
@@ -730,7 +732,7 @@ private fun TodayTopBar(
                     }
                 }
                 if (hasPlanDesc) {
-                    IconButton(onClick = onOpenPlanDesc, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onOpenPlanDesc, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Info,
                             contentDescription = "计划说明与注意事项",
@@ -846,12 +848,33 @@ private fun EmptyDayCard(
             )
             Spacer(Modifier.height(14.dp))
             when {
-                isFuturePlanned -> Button(onClick = onStartPlannedNow) { Text("提前生成当日训练") }
-                !hasActivePlan -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = onGoToPlans) { Text("去导入计划") }
-                    OutlinedButton(onClick = onAddExercise) { Text("自由训练") }
+                isFuturePlanned -> Button(
+                    onClick = onStartPlannedNow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(42.dp)
+                ) { Text("提前生成当日训练") }
+                !hasActivePlan -> Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onGoToPlans,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(42.dp)
+                    ) { Text("去导入计划") }
+                    OutlinedButton(
+                        onClick = onAddExercise,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.outlineSubtle),
+                        modifier = Modifier.height(42.dp)
+                    ) { Text("自由训练", color = colors.textPrimary) }
                 }
-                else -> OutlinedButton(onClick = onAddExercise) { Text("临时加练") }
+                else -> OutlinedButton(
+                    onClick = onAddExercise,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.outlineSubtle),
+                    modifier = Modifier.height(42.dp)
+                ) { Text("临时加练", color = colors.textPrimary) }
             }
         }
     }
@@ -1453,37 +1476,54 @@ private fun CardioExerciseCard(
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Use matching Surface containers for both buttons so combinedClickable + fixed height
+                    // stay pixel-aligned without Material 3 minimumInteractiveComponentSize mismatch.
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = colors.accentBlue,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .combinedClickable(
                                 onClick = { onStartCountdown(set, durationSec) },
                                 onLongClick = { onManualLog(set) }
                             )
                     ) {
                         Row(
-                            modifier = Modifier.padding(vertical = 10.dp),
+                            modifier = Modifier.fillMaxSize(),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = colors.onAccentBlue, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("倒计时", color = colors.onAccentBlue, style = MaterialTheme.typography.labelLarge)
+                            Text("倒计时", color = colors.onAccentBlue, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     }
-                    OutlinedButton(
-                        onClick = { onManualLog(set) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp),
-                        border = BorderStroke(1.dp, colors.outlineStrong)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, colors.outlineStrong),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onManualLog(set) }
                     ) {
-                        Text(if (completed) "修改数据" else "录入完成", color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (completed) "修改数据" else "录入完成",
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

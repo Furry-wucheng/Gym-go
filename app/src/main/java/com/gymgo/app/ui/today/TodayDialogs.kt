@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.gymgo.app.data.db.LoggedExerciseEntity
@@ -744,7 +745,8 @@ fun CardioManualLogDialog(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     shape = CircleShape,
@@ -752,6 +754,7 @@ fun CardioManualLogDialog(
                     modifier = Modifier
                         .weight(1f)
                         .height(50.dp)
+                        .clip(CircleShape)
                         .clickable { submit(markCompleted = false) }
                 ) {
                     androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {

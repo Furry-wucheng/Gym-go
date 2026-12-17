@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -138,29 +138,25 @@ fun ActiveTimerBanner(
                     ) {
                         Box(
                             modifier = Modifier
+                                .height(32.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(colors.surface.copy(alpha = 0.6f))
-                                .padding(horizontal = 2.dp)
+                                .clickable { onAdjust(-15_000L) }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            TextButton(
-                                onClick = { onAdjust(-15_000L) },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("-15", color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
-                            }
+                            Text("-15", color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
                         }
                         Box(
                             modifier = Modifier
+                                .height(32.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(accent.copy(alpha = 0.2f))
-                                .padding(horizontal = 2.dp)
+                                .clickable { onAdjust(15_000L) }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            TextButton(
-                                onClick = { onAdjust(15_000L) },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text("+15", color = accent, style = MaterialTheme.typography.labelLarge)
-                            }
+                            Text("+15", color = accent, style = MaterialTheme.typography.labelLarge)
                         }
                         IconButton(onClick = onStop, modifier = Modifier.size(32.dp)) {
                             Icon(

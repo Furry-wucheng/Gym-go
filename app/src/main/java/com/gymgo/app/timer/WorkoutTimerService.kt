@@ -104,7 +104,7 @@ class WorkoutTimerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        notificationAdapter = DefaultTimerNotificationAdapter(this)
+        notificationAdapter = DefaultTimerNotificationAdapter(this).apply { ensureChannels() }
         alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     }
@@ -189,7 +189,6 @@ class WorkoutTimerService : Service() {
     private fun startMonitorLoop(snapshot: ActiveTimerSnapshot) {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
-            var lastNotifiedSec = ((snapshot.remainingMs() + 999L) / 1000L).toInt()
             while (true) {
                 val active = TimerStateHolder.activeTimer.value ?: break
                 if (active.timerId != snapshot.timerId) break
@@ -205,17 +204,9 @@ class WorkoutTimerService : Service() {
                     )
                     break
                 }
-                val currentSec = ((remaining + 999L) / 1000L).toInt()
-                if (currentSec != lastNotifiedSec) {
-                    lastNotifiedSec = currentSec
-                    notificationManager.notify(
-                        DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
-                        notificationAdapter.buildOngoingNotification(active)
-                    )
-                }
-                // Align next wake-up right after the second boundary to avoid skipping ticks
-                val msToNextBoundary = ((remaining - 1L) % 1000L) + 15L
-                delay(msToNextBoundary.coerceIn(100L, 1000L))
+                // SystemUI ticks the native chronometer from endWallClockMillis (no per-second notify());
+                // AlarmManager handles exact Doze wake-up, and this loop handles in-process completion.
+                delay(remaining.coerceAtMost(10_000L))
             }
         }
     }

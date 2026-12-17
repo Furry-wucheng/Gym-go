@@ -435,7 +435,10 @@ fun SettingsScreen(
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        border = BorderStroke(1.dp, colors.outlineSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
                     ) { Text("测试响铃 / 震动提醒", color = colors.textPrimary) }
                 }
             }
@@ -542,6 +545,7 @@ fun SettingsScreen(
                     onValueChange = { doorUri = it },
                     label = { Text("开门码深链") },
                     singleLine = true,
+                    colors = settingsTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -551,13 +555,15 @@ fun SettingsScreen(
                     onValueChange = { scanUri = it },
                     label = { Text("扫一扫深链") },
                     singleLine = true,
+                    colors = settingsTextFieldColors(),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -565,26 +571,40 @@ fun SettingsScreen(
                                 scope.launch { snackbarHostState.showSnackbar("未检测到乐刻运动 App") }
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) { Text("测开门码", color = colors.textPrimary) }
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.outlineSubtle),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("测开门码", color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     OutlinedButton(
                         onClick = {
                             if (LekeLauncher.launch(context, LekeTarget.SCAN_QR, scanUri) == LekeLaunchOutcome.NOT_INSTALLED) {
                                 scope.launch { snackbarHostState.showSnackbar("未检测到乐刻运动 App") }
                             }
                         },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) { Text("测扫一扫", color = colors.textPrimary) }
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, colors.outlineSubtle),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) { Text("测扫一扫", color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     Button(
                         onClick = {
                             viewModel.saveLekeShortcuts(showLeke, doorUri, scanUri) {
                                 scope.launch { snackbarHostState.showSnackbar("乐刻深链已保存") }
                             }
                         },
-                        shape = RoundedCornerShape(12.dp)
-                    ) { Text("保存") }
+                        modifier = Modifier.height(42.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentGreen,
+                            contentColor = colors.onAccentGreen
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp)
+                    ) { Text("保存", fontWeight = FontWeight.SemiBold, maxLines = 1) }
                 }
             }
         }
@@ -687,7 +707,8 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
                         onClick = {
@@ -700,7 +721,9 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.accentGreen,
@@ -729,6 +752,7 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !isBusy,
+                        modifier = Modifier.height(42.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.outlineSubtle),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -969,7 +993,8 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -982,10 +1007,12 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.outlineSubtle),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = colors.textPrimary
                         )
@@ -1012,9 +1039,11 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
                         shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.accentGreen,
                             contentColor = colors.onAccentGreen
@@ -1031,10 +1060,12 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = { showWebDavRestoreConfirm = true },
                         enabled = !isBusy,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, colors.dangerRed.copy(alpha = 0.5f)),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = colors.dangerRed
                         )
