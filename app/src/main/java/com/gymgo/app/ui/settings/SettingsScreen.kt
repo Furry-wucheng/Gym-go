@@ -105,7 +105,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gymgo.app.data.prefs.AppThemeMode
+import com.gymgo.app.data.prefs.DEFAULT_WEBDAV_SUBDIR
+import com.gymgo.app.data.prefs.SetCheckMode
 import com.gymgo.app.data.prefs.WebDavConfig
+import com.gymgo.app.data.repo.WebDavRepository
 import com.gymgo.app.domain.DateUtils
 import com.gymgo.app.shortcut.LekeLaunchOutcome
 import com.gymgo.app.shortcut.LekeLauncher
@@ -163,6 +166,7 @@ fun SettingsScreen(
     }
 
     var webDavUrl by remember { mutableStateOf(settings.webDav.url) }
+    var webDavDirectory by remember { mutableStateOf(settings.webDav.directory) }
     var webDavUsername by remember { mutableStateOf(settings.webDav.username) }
     var webDavPassword by remember { mutableStateOf(settings.webDav.password) }
     var lastSyncedWebDav by remember { mutableStateOf(settings.webDav) }
@@ -171,6 +175,9 @@ fun SettingsScreen(
         if (settings.webDav != lastSyncedWebDav) {
             if (webDavUrl == lastSyncedWebDav.url || webDavUrl.isEmpty()) {
                 webDavUrl = settings.webDav.url
+            }
+            if (webDavDirectory == lastSyncedWebDav.directory) {
+                webDavDirectory = settings.webDav.directory
             }
             if (webDavUsername == lastSyncedWebDav.username || webDavUsername.isEmpty()) {
                 webDavUsername = settings.webDav.username
@@ -183,6 +190,7 @@ fun SettingsScreen(
     }
     val currentWebDavConfig = WebDavConfig(
         url = webDavUrl,
+        directory = webDavDirectory,
         username = webDavUsername,
         password = webDavPassword
     )
@@ -333,13 +341,33 @@ fun SettingsScreen(
             }
         }
 
-        // Section 1: 计时与提醒
+        // Section 1: 训练交互与计时提醒
         item {
             SettingsSectionCard(
-                title = "计时与提醒",
+                title = "训练交互与计时提醒",
                 icon = Icons.Rounded.Timer,
                 iconTint = colors.accentGreen
             ) {
+                Text(
+                    text = "组数打卡操作逻辑",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = settings.setCheckMode.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                val checkModes = SetCheckMode.entries
+                GymGoSegmentedControl(
+                    options = checkModes.map { it.label },
+                    selectedIndex = checkModes.indexOf(settings.setCheckMode).coerceAtLeast(0),
+                    onSelect = { index -> viewModel.setSetCheckMode(checkModes[index]) }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SectionDivider()
                 SettingsSwitchRow(
                     title = "勾选组后自动启动组间倒计时",
                     subtitle = "完成一组力量动作后自动进入组间休息计时",
@@ -856,9 +884,9 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = webDavUrl,
                     onValueChange = { webDavUrl = it },
-                    label = { Text("服务器目录 URL") },
+                    label = { Text("服务器地址 URL") },
                     placeholder = {
-                        Text("https://dav.jianguoyun.com/dav/GymGo/", color = colors.textMuted)
+                        Text("https://dav.jianguoyun.com/dav/", color = colors.textMuted)
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -866,6 +894,29 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = webDavDirectory,
+                    onValueChange = { webDavDirectory = it },
+                    label = { Text("备份子目录（默认 $DEFAULT_WEBDAV_SUBDIR）") },
+                    placeholder = {
+                        Text(DEFAULT_WEBDAV_SUBDIR, color = colors.textMuted)
+                    },
+                    singleLine = true,
+                    colors = settingsTextFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                WebDavRepository.previewBackupPath(webDavUrl, webDavDirectory)?.let { preview ->
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "实际路径：$preview",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = webDavUsername,

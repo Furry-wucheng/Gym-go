@@ -26,14 +26,49 @@ class WebDavRepository(
 
     companion object {
         const val LATEST_BACKUP_FILENAME = "gymgo_backup_latest.json"
+
+        fun resolveDirUrl(rawUrl: String, directory: String): String {
+            val trimmed = rawUrl.trim()
+            require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                "WebDAV 地址需以 http:// 或 https:// 开头"
+            }
+            val base = trimmed.trimEnd('/') + "/"
+            val cleanDir = directory.trim().trim('/').split('/')
+                .filter { it.isNotBlank() && it != "." && it != ".." }
+                .joinToString("/")
+            if (cleanDir.isEmpty()) return base
+            if (base.endsWith("/$cleanDir/", ignoreCase = true)) return base
+            return "$base$cleanDir/"
+        }
+
+        fun previewBackupPath(rawUrl: String, directory: String): String? {
+            return runCatching { "${resolveDirUrl(rawUrl, directory)}$LATEST_BACKUP_FILENAME" }.getOrNull()
+        }
     }
 
-    private fun normalizeDirUrl(raw: String): String {
-        val trimmed = raw.trim()
-        require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            "WebDAV 地址需以 http:// 或 https:// 开头"
+    private fun ensureDirectories(baseUrl: String, directory: String, auth: String) {
+        val base = baseUrl.trim().trimEnd('/') + "/"
+        val cleanSegments = directory.trim().trim('/').split('/')
+            .filter { it.isNotBlank() && it != "." && it != ".." }
+        val cleanDir = cleanSegments.joinToString("/")
+        if (cleanDir.isEmpty() || base.endsWith("/$cleanDir/", ignoreCase = true)) {
+            mkcolIgnoreExisting(base, auth)
+            return
         }
-        return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
+        var current = base
+        for (segment in cleanSegments) {
+            current += "$segment/"
+            mkcolIgnoreExisting(current, auth)
+        }
+    }
+
+    private fun mkcolIgnoreExisting(url: String, auth: String) {
+        val mkcolReq = Request.Builder()
+            .url(url)
+            .header("Authorization", auth)
+            .method("MKCOL", ByteArray(0).toRequestBody(null))
+            .build()
+        runCatching { client.newCall(mkcolReq).execute().close() }
     }
 
     private fun authHeader(config: WebDavConfig): String =
@@ -42,7 +77,7 @@ class WebDavRepository(
     suspend fun testConnection(config: WebDavConfig): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(config.isConfigured) { "请先填写完整的 WebDAV 地址、用户名和密码" }
-            val dirUrl = normalizeDirUrl(config.url)
+            val dirUrl = resolveDirUrl(config.url, config.directory)
             val propfindBody = """<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""
                 .toRequestBody(xmlMediaType)
             val req = Request.Builder()
@@ -65,16 +100,11 @@ class WebDavRepository(
     suspend fun uploadBackup(config: WebDavConfig): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
             require(config.isConfigured) { "请先填写完整的 WebDAV 配置" }
-            val dirUrl = normalizeDirUrl(config.url)
+            val dirUrl = resolveDirUrl(config.url, config.directory)
             val auth = authHeader(config)
 
-            // Ensure target directory exists (ignore 405 Method Not Allowed / 301 / 409 if already exists)
-            val mkcolReq = Request.Builder()
-                .url(dirUrl)
-                .header("Authorization", auth)
-                .method("MKCOL", ByteArray(0).toRequestBody(null))
-                .build()
-            runCatching { client.newCall(mkcolReq).execute().close() }
+            // Ensure target directory (and nested segments) exists
+            ensureDirectories(config.url, config.directory, auth)
 
             val payload = exportBackupRepository.exportFullBackupJson()
             val fileUrl = "$dirUrl$LATEST_BACKUP_FILENAME"
@@ -97,7 +127,7 @@ class WebDavRepository(
     suspend fun downloadAndRestoreLatest(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             require(config.isConfigured) { "请先填写完整的 WebDAV 配置" }
-            val fileUrl = "${normalizeDirUrl(config.url)}$LATEST_BACKUP_FILENAME"
+            val fileUrl = "${resolveDirUrl(config.url, config.directory)}$LATEST_BACKUP_FILENAME"
             val req = Request.Builder()
                 .url(fileUrl)
                 .header("Authorization", authHeader(config))

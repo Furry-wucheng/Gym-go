@@ -250,13 +250,15 @@ class ExportBackupRepository(
     fun formatAiReviewAsMarkdown(pkg: AiReviewPackageJson): String = buildString {
         appendLine("# 健身周期复盘包 (${pkg.rangeStart} ~ ${pkg.rangeEnd})")
         appendLine()
+        appendLine("> **声明**：以下内容均为**上一阶段（${pkg.rangeStart} ~ ${pkg.rangeEnd}）的实际计划与执行记录**，仅供复盘评估与制定下一阶段新计划参考，请勿将其误认为新阶段的待执行计划。")
+        appendLine()
         if (pkg.fitnessGoal.isNotBlank()) {
             appendLine("## 0. 总体健身目标与背景")
             appendLine(pkg.fitnessGoal.trim())
             appendLine()
         }
         pkg.activePlan?.let { p ->
-            appendLine("## 1. 当前周期计划与阶段目标")
+            appendLine("## 1. 上阶段实际计划与阶段目标")
             appendLine("- **${p.title}** (${p.startDate} ~ ${p.endDate})")
             if (p.desc.isNotBlank()) {
                 appendLine()
@@ -313,7 +315,7 @@ class ExportBackupRepository(
         }
         appendLine()
 
-        appendLine("## 4. 训练明细")
+        appendLine("## 4. 上阶段实际训练明细")
         appendLine("> 口径说明：标注 `(单边)` 为单侧负重，`(插片)` 为器械插片，`/侧` 为单侧次数；`BW` 表示自重或未填重量，`[W]` 为热身组，`[换]` 为替补动作，`[加]` 为临时加练。")
         if (pkg.sessions.isEmpty()) {
             appendLine("- 该区间暂无已完成训练记录。")
@@ -356,7 +358,15 @@ class ExportBackupRepository(
         appendLine("- 单侧动作请在 `repRange` 中注明 `/侧`（如 `\"12-15/侧\"`）；单边哑铃请在 `cue` 开头标注 `[单边重量]`，插片器械标注 `[插片]`。")
         appendLine("- 力量动作 `restSeconds` 为组间休息秒数（可选，也可提供 `setRestSeconds` 数组）；有氧动作 `type` 为 `\"CARDIO\"`，使用 `cardioPreset`（`durationSec` 单位为秒）。")
         appendLine()
-        val planJsonText = pkg.activePlanJson?.let { AppJson.encodeToString(it) } ?: MINIMAL_PLAN_TEMPLATE_JSON
+        val planJsonText = if (pkg.activePlanJson != null) {
+            appendLine("> **说明**：下方 JSON 为**上一阶段实际使用的原计划**（仅作为结构参考与微调基准，并非新计划；实际完成情况请以第 4 节为准）。")
+            appendLine()
+            AppJson.encodeToString(pkg.activePlanJson)
+        } else {
+            appendLine("> **说明**：当前无生效周期，下方为**最小 JSON 结构模板**。")
+            appendLine()
+            MINIMAL_PLAN_TEMPLATE_JSON
+        }
         appendLine("```json")
         appendLine(planJsonText)
         appendLine("```")

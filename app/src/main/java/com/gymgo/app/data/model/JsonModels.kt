@@ -194,6 +194,7 @@ data class BodyMetricBackup(
 
 @Serializable
 data class AiReviewPackageJson(
+    val note: String = "以下为上一阶段的实际计划与执行记录，仅供复盘与制定下一阶段新计划参考。",
     val rangeStart: String,
     val rangeEnd: String,
     val generatedAt: String,

@@ -2,6 +2,7 @@ package com.gymgo.app.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,18 +38,196 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gymgo.app.data.db.DailyHeatmapRow
 import com.gymgo.app.domain.DateUtils
+import com.gymgo.app.ui.theme.GymGoColors
 import com.gymgo.app.ui.theme.GymGoTheme
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.ceil
 import kotlin.math.floor
+
+private fun heatmapCellColor(
+    data: DailyHeatmapRow?,
+    isFuture: Boolean,
+    colors: GymGoColors
+): Color = when {
+    isFuture -> Color.Transparent
+    data == null || (data.strengthSets == 0 && data.cardioSets == 0) -> colors.surfaceHighest
+    data.strengthSets == 0 && data.cardioSets > 0 -> colors.accentBlue.copy(alpha = 0.78f)
+    data.strengthSets < 6 -> colors.accentGreen.copy(alpha = 0.35f)
+    data.strengthSets < 12 -> colors.accentGreen.copy(alpha = 0.62f)
+    data.strengthSets < 18 -> colors.accentGreen.copy(alpha = 0.85f)
+    else -> colors.accentGreen
+}
+
+@Composable
+private fun HeatmapLegend() {
+    val colors = GymGoTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("少", fontSize = 10.sp, color = colors.textMuted)
+        Spacer(Modifier.width(4.dp))
+        listOf(
+            colors.surfaceHighest,
+            colors.accentGreen.copy(alpha = 0.35f),
+            colors.accentGreen.copy(alpha = 0.65f),
+            colors.accentGreen,
+            colors.accentBlue.copy(alpha = 0.78f)
+        ).forEach { c ->
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(c)
+            )
+            Spacer(Modifier.width(3.dp))
+        }
+        Text("多 / 纯有氧(蓝)", fontSize = 10.sp, color = colors.textMuted)
+    }
+}
+
+@Composable
+fun MonthlyWorkoutHeatmap(
+    yearMonth: YearMonth,
+    rows: List<DailyHeatmapRow>,
+    selectedDate: LocalDate?,
+    onSelectDate: (LocalDate) -> Unit,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    canGoNext: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = GymGoTheme.colors
+    val today = remember { DateUtils.today() }
+    val rowMap = remember(rows) { rows.associateBy { it.date } }
+    val firstDay = remember(yearMonth) { yearMonth.atDay(1) }
+    val daysInMonth = remember(yearMonth) { yearMonth.lengthOfMonth() }
+    val leadingBlanks = remember(firstDay) { firstDay.dayOfWeek.value - 1 }
+    val totalRows = remember(leadingBlanks, daysInMonth) { (leadingBlanks + daysInMonth + 6) / 7 }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onPrevMonth, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = "上个月",
+                    tint = colors.textSecondary
+                )
+            }
+            Text(
+                text = "${yearMonth.year}年${yearMonth.monthValue}月",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary
+            )
+            IconButton(onClick = onNextMonth, enabled = canGoNext, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "下个月",
+                    tint = if (canGoNext) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    color = colors.textMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            for (r in 0 until totalRows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    for (c in 0..6) {
+                        val dayNum = r * 7 + c - leadingBlanks + 1
+                        if (dayNum !in 1..daysInMonth) {
+                            Spacer(modifier = Modifier.weight(1f).height(38.dp))
+                        } else {
+                            val date = yearMonth.atDay(dayNum)
+                            val isFuture = date.isAfter(today)
+                            val isToday = date == today
+                            val isSelected = selectedDate == date
+                            val data = rowMap[DateUtils.formatIso(date)]
+                            val hasWork = data != null && (data.strengthSets > 0 || data.cardioSets > 0)
+                            val isHighIntensity = data != null && (data.strengthSets >= 12 || (data.strengthSets == 0 && data.cardioSets > 0))
+                            val bg = when {
+                                isSelected -> colors.textPrimary
+                                else -> heatmapCellColor(data, isFuture, colors)
+                            }
+                            val fg = when {
+                                isSelected -> colors.bg
+                                isFuture -> colors.textMuted.copy(alpha = 0.4f)
+                                isHighIntensity -> colors.onAccentGreen
+                                hasWork -> colors.textPrimary
+                                isToday -> colors.accentGreen
+                                else -> colors.textSecondary
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(bg)
+                                    .then(
+                                        if (isToday && !isSelected) {
+                                            Modifier.border(1.5.dp, colors.accentGreen, RoundedCornerShape(8.dp))
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable(enabled = !isFuture) { onSelectDate(date) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = dayNum.toString(),
+                                    fontSize = 13.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (isToday || isSelected || hasWork) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = fg
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        HeatmapLegend()
+    }
+}
 
 @Composable
 fun WorkoutHeatmap(
@@ -119,15 +303,7 @@ fun WorkoutHeatmap(
                             val isFuture = date.isAfter(today)
                             val iso = DateUtils.formatIso(date)
                             val data = rowMap[iso]
-                            val color = when {
-                                isFuture -> Color.Transparent
-                                data == null || (data.strengthSets == 0 && data.cardioSets == 0) -> colors.surfaceHighest
-                                data.strengthSets == 0 && data.cardioSets > 0 -> colors.accentBlue.copy(alpha = 0.78f)
-                                data.strengthSets < 6 -> colors.accentGreen.copy(alpha = 0.35f)
-                                data.strengthSets < 12 -> colors.accentGreen.copy(alpha = 0.62f)
-                                data.strengthSets < 18 -> colors.accentGreen.copy(alpha = 0.85f)
-                                else -> colors.accentGreen
-                            }
+                            val color = heatmapCellColor(data, isFuture, colors)
                             val isSelected = selectedDate == date
                             Box(
                                 modifier = Modifier
@@ -142,30 +318,7 @@ fun WorkoutHeatmap(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("少", fontSize = 10.sp, color = colors.textMuted)
-            Spacer(Modifier.width(4.dp))
-            listOf(
-                colors.surfaceHighest,
-                colors.accentGreen.copy(alpha = 0.35f),
-                colors.accentGreen.copy(alpha = 0.65f),
-                colors.accentGreen,
-                colors.accentBlue.copy(alpha = 0.78f)
-            ).forEach { c ->
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(c)
-                )
-                Spacer(Modifier.width(3.dp))
-            }
-            Text("多 / 纯有氧(蓝)", fontSize = 10.sp, color = colors.textMuted)
-        }
+        HeatmapLegend()
     }
 }
 

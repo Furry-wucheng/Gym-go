@@ -25,8 +25,20 @@ enum class AppThemeMode(val label: String) {
     }
 }
 
+enum class SetCheckMode(val label: String, val description: String) {
+    QUICK_CHECK("快捷打勾", "单击按当前设定直接打勾，长按弹窗编辑并在确认后打勾"),
+    CONFIRM_DIALOG("弹窗确认", "单击组数触发弹窗确认重量、次数与组休，确认后自动打勾");
+
+    companion object {
+        fun fromString(raw: String?): SetCheckMode = entries.firstOrNull { it.name == raw } ?: QUICK_CHECK
+    }
+}
+
+const val DEFAULT_WEBDAV_SUBDIR = "GymGo"
+
 data class WebDavConfig(
     val url: String = "",
+    val directory: String = DEFAULT_WEBDAV_SUBDIR,
     val username: String = "",
     val password: String = ""
 ) {
@@ -39,6 +51,7 @@ const val DEFAULT_LEKE_SCAN_URI = "lekefitness://app.leoao.com/platform/widgetSc
 
 data class UserSettings(
     val autoStartRestTimer: Boolean = true,
+    val setCheckMode: SetCheckMode = SetCheckMode.QUICK_CHECK,
     val vibrateOnTimerFinish: Boolean = true,
     val soundOnTimerFinish: Boolean = true,
     val defaultRestSeconds: Int = 90,
@@ -55,6 +68,7 @@ data class UserSettings(
 class SettingsDataStore(private val context: Context) {
     private object Keys {
         val AUTO_START_REST_TIMER = booleanPreferencesKey("auto_start_rest_timer")
+        val SET_CHECK_MODE = stringPreferencesKey("set_check_mode")
         val VIBRATE_ON_FINISH = booleanPreferencesKey("vibrate_on_timer_finish")
         val SOUND_ON_FINISH = booleanPreferencesKey("sound_on_timer_finish")
         val DEFAULT_REST_SECONDS = intPreferencesKey("default_rest_seconds")
@@ -62,6 +76,7 @@ class SettingsDataStore(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on_during_workout")
         val FITNESS_GOAL = stringPreferencesKey("fitness_goal")
         val WEBDAV_URL = stringPreferencesKey("webdav_url")
+        val WEBDAV_DIRECTORY = stringPreferencesKey("webdav_directory")
         val WEBDAV_USERNAME = stringPreferencesKey("webdav_username")
         val WEBDAV_PASSWORD = stringPreferencesKey("webdav_password")
         val LAST_WEBDAV_SYNC = longPreferencesKey("last_webdav_sync_millis")
@@ -73,6 +88,7 @@ class SettingsDataStore(private val context: Context) {
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         UserSettings(
             autoStartRestTimer = prefs[Keys.AUTO_START_REST_TIMER] ?: true,
+            setCheckMode = SetCheckMode.fromString(prefs[Keys.SET_CHECK_MODE]),
             vibrateOnTimerFinish = prefs[Keys.VIBRATE_ON_FINISH] ?: true,
             soundOnTimerFinish = prefs[Keys.SOUND_ON_FINISH] ?: true,
             defaultRestSeconds = prefs[Keys.DEFAULT_REST_SECONDS] ?: 90,
@@ -81,6 +97,7 @@ class SettingsDataStore(private val context: Context) {
             fitnessGoal = prefs[Keys.FITNESS_GOAL] ?: "",
             webDav = WebDavConfig(
                 url = prefs[Keys.WEBDAV_URL] ?: "",
+                directory = prefs[Keys.WEBDAV_DIRECTORY] ?: DEFAULT_WEBDAV_SUBDIR,
                 username = prefs[Keys.WEBDAV_USERNAME] ?: "",
                 password = prefs[Keys.WEBDAV_PASSWORD] ?: ""
             ),
@@ -95,6 +112,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setAutoStartRestTimer(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_START_REST_TIMER] = enabled }
+    }
+
+    suspend fun setSetCheckMode(mode: SetCheckMode) {
+        context.dataStore.edit { it[Keys.SET_CHECK_MODE] = mode.name }
     }
 
     suspend fun setVibrateOnFinish(enabled: Boolean) {
@@ -124,6 +145,7 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setWebDavConfig(config: WebDavConfig) {
         context.dataStore.edit {
             it[Keys.WEBDAV_URL] = config.url.trim()
+            it[Keys.WEBDAV_DIRECTORY] = config.directory.trim().trim('/')
             it[Keys.WEBDAV_USERNAME] = config.username.trim()
             it[Keys.WEBDAV_PASSWORD] = config.password
         }

@@ -31,7 +31,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.temporal.TemporalAdjusters
+
+enum class HeatmapViewMode(val label: String) {
+    MONTH("月视图"),
+    YEAR("年视图")
+}
 
 enum class ProgressMetricMode(val label: String, val unit: String) {
     MAX_WEIGHT("最高重量", "kg"),
@@ -56,8 +62,24 @@ class StatsViewModel(
     private val heatmapStartIso: String get() = DateUtils.formatIso(today.minusWeeks(53))
     private val todayIso: String get() = DateUtils.formatIso(today)
 
+    private val _heatmapViewMode = MutableStateFlow(HeatmapViewMode.MONTH)
+    val heatmapViewMode: StateFlow<HeatmapViewMode> = _heatmapViewMode.asStateFlow()
+
+    private val _selectedHeatmapMonth = MutableStateFlow(YearMonth.from(DateUtils.today()))
+    val selectedHeatmapMonth: StateFlow<YearMonth> = _selectedHeatmapMonth.asStateFlow()
+
     val heatmapRows: StateFlow<List<DailyHeatmapRow>> = dbEpoch.flatMapLatest {
         workoutRepository.observeHeatmapData(heatmapStartIso, todayIso)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val heatmapMonthRows: StateFlow<List<DailyHeatmapRow>> = combine(
+        _selectedHeatmapMonth,
+        dbEpoch
+    ) { m, _ -> m }.flatMapLatest { month ->
+        workoutRepository.observeHeatmapData(
+            DateUtils.formatIso(month.atDay(1)),
+            DateUtils.formatIso(month.atEndOfMonth())
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _selectedHeatmapDate = MutableStateFlow<LocalDate?>(null)
@@ -197,6 +219,18 @@ class StatsViewModel(
 
     private val _selectedCondition = MutableStateFlow(MetricType.WEIGHT.defaultCondition)
     val selectedCondition: StateFlow<MetricCondition> = _selectedCondition.asStateFlow()
+
+    fun selectHeatmapViewMode(mode: HeatmapViewMode) {
+        _heatmapViewMode.value = mode
+    }
+
+    fun shiftHeatmapMonth(deltaMonths: Long) {
+        val currentMonth = YearMonth.from(today)
+        val next = _selectedHeatmapMonth.value.plusMonths(deltaMonths)
+        if (!next.isAfter(currentMonth)) {
+            _selectedHeatmapMonth.value = next
+        }
+    }
 
     fun selectHeatmapDate(date: LocalDate) {
         _selectedHeatmapDate.value = if (_selectedHeatmapDate.value == date) null else date

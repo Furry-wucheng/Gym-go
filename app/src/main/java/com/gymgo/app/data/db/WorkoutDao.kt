@@ -29,6 +29,21 @@ data class LastSessionSetRow(
     val rir: Double?
 )
 
+data class LastSessionSetNamedRow(
+    val exerciseName: String,
+    val date: String,
+    val weightKg: Double?,
+    val reps: Int?,
+    val rir: Double?,
+    val setIndex: Int
+)
+
+data class LoggedExerciseMetaRow(
+    val id: Long,
+    val name: String,
+    val date: String
+)
+
 @Dao
 interface WorkoutDao {
     @Transaction
@@ -117,6 +132,69 @@ interface WorkoutDao {
         """
     )
     suspend fun getLastSessionSets(exerciseName: String, beforeDate: String): List<LastSessionSetRow>
+
+    @Query(
+        """
+        SELECT le.name AS exerciseName, ws.date AS date, ls.weightKg AS weightKg,
+               ls.reps AS reps, ls.rir AS rir, ls.setIndex AS setIndex
+        FROM logged_sets ls
+        INNER JOIN logged_exercises le ON ls.loggedExerciseId = le.id
+        INNER JOIN workout_sessions ws ON le.sessionId = ws.id
+        WHERE le.name IN (:exerciseNames)
+          AND ls.completed = 1
+          AND ls.isWarmup = 0
+          AND ws.date < :beforeDate
+        ORDER BY le.name ASC, ws.date DESC, ls.setIndex ASC
+        """
+    )
+    fun observeCompletedSetsBeforeDate(
+        exerciseNames: List<String>,
+        beforeDate: String
+    ): Flow<List<LastSessionSetNamedRow>>
+
+    @Query(
+        """
+        SELECT le.id AS id, le.name AS name, ws.date AS date
+        FROM logged_exercises le
+        INNER JOIN workout_sessions ws ON le.sessionId = ws.id
+        WHERE le.id = :loggedExerciseId
+        LIMIT 1
+        """
+    )
+    suspend fun getExerciseMeta(loggedExerciseId: Long): LoggedExerciseMetaRow?
+
+    @Query(
+        """
+        SELECT le.id AS id, le.name AS name, ws.date AS date
+        FROM logged_exercises le
+        INNER JOIN workout_sessions ws ON le.sessionId = ws.id
+        WHERE le.name = :exerciseName
+          AND ws.date > :afterDate
+          AND NOT EXISTS (
+              SELECT 1 FROM logged_sets ls
+              WHERE ls.loggedExerciseId = le.id AND ls.completed = 1
+          )
+        ORDER BY ws.date ASC
+        """
+    )
+    suspend fun getUnstartedExercisesAfterDate(
+        exerciseName: String,
+        afterDate: String
+    ): List<LoggedExerciseMetaRow>
+
+    @Query(
+        """
+        SELECT MAX(ws.date)
+        FROM logged_sets ls
+        INNER JOIN logged_exercises le ON ls.loggedExerciseId = le.id
+        INNER JOIN workout_sessions ws ON le.sessionId = ws.id
+        WHERE le.name = :exerciseName
+          AND ls.completed = 1
+          AND ls.isWarmup = 0
+          AND ws.date < :beforeDate
+        """
+    )
+    suspend fun getLatestCompletedDateBefore(exerciseName: String, beforeDate: String): String?
 
     @Query("SELECT DISTINCT name FROM logged_exercises ORDER BY name ASC")
     fun observeDistinctAllExerciseNames(): Flow<List<String>>

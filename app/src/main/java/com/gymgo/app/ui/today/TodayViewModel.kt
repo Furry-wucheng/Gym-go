@@ -15,6 +15,7 @@ import com.gymgo.app.data.prefs.SettingsDataStore
 import com.gymgo.app.data.prefs.UserSettings
 import com.gymgo.app.data.repo.NewExerciseInput
 import com.gymgo.app.data.repo.PlanRepository
+import com.gymgo.app.data.repo.SetDraftUpdate
 import com.gymgo.app.data.repo.WorkoutRepository
 import com.gymgo.app.domain.DateUtils
 import com.gymgo.app.timer.WorkoutTimerService
@@ -73,7 +74,11 @@ class TodayViewModel(
         planRepository.observeActiveCycleForDate(DateUtils.formatIso(date))
     }
 
-    private val _lastSummaries = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val lastSummariesFlow = combine(dateAndEpoch, sessionFlow) { (date, _), session ->
+        date to (session?.exercises?.map { it.exercise.name }?.distinct() ?: emptyList())
+    }.flatMapLatest { (date, names) ->
+        workoutRepository.observeLastSessionSummaries(names, date)
+    }
 
     private val historyNamesFlow = dbEpoch.flatMapLatest {
         workoutRepository.observeDistinctAllExerciseNames()
@@ -84,7 +89,7 @@ class TodayViewModel(
         activeCycleFlow,
         sessionFlow,
         settingsDataStore.settingsFlow,
-        combine(_lastSummaries, historyNamesFlow) { s, h -> s to h }
+        combine(lastSummariesFlow, historyNamesFlow) { s, h -> s to h }
     ) { date, cycle, session, settings, (summaries, history) ->
         val planDay = cycle?.days?.firstOrNull { it.day.dayOfWeek == date.dayOfWeek.value }
         TodayUiState(
@@ -105,21 +110,6 @@ class TodayViewModel(
             dateAndEpoch.collect { (date, _) ->
                 if (!date.isAfter(DateUtils.today())) {
                     workoutRepository.ensureSessionForTrainingDay(date)
-                }
-            }
-        }
-        viewModelScope.launch {
-            combine(_selectedDate, sessionFlow) { d, s ->
-                d to (s?.exercises?.map { it.exercise.name }?.distinct() ?: emptyList())
-            }.collect { (date, names) ->
-                if (names.isEmpty()) {
-                    _lastSummaries.value = emptyMap()
-                } else {
-                    val map = mutableMapOf<String, String>()
-                    names.forEach { name ->
-                        workoutRepository.getLastSessionSummary(name, date)?.let { map[name] = it }
-                    }
-                    _lastSummaries.value = map
                 }
             }
         }
@@ -160,15 +150,42 @@ class TodayViewModel(
         }
     }
 
-    fun updateExerciseWeight(loggedExerciseId: Long, weightKg: Double?, includeCompleted: Boolean = false) {
+    fun updateExerciseWeightAndReps(
+        loggedExerciseId: Long,
+        weightKg: Double?,
+        reps: Int? = null,
+        updateRest: Boolean = false,
+        restSeconds: Int? = null,
+        includeCompleted: Boolean = false
+    ) {
         viewModelScope.launch {
-            workoutRepository.updateExerciseWeight(loggedExerciseId, weightKg, includeCompleted)
+            workoutRepository.updateExerciseWeightAndReps(
+                loggedExerciseId = loggedExerciseId,
+                weightKg = weightKg,
+                reps = reps,
+                updateRest = updateRest,
+                restSeconds = restSeconds,
+                includeCompleted = includeCompleted
+            )
         }
     }
 
-    fun updateSetsWeightAndReps(updates: List<Pair<Long, Pair<Double?, Int?>>>) {
+    fun updateSetsAndOptionallyComplete(
+        exercise: LoggedExerciseEntity,
+        updates: List<SetDraftUpdate>,
+        completeSetId: Long? = null
+    ) {
         viewModelScope.launch {
-            workoutRepository.updateSetsWeightAndReps(updates)
+            val newlyCompleted = workoutRepository.updateSetsAndOptionallyComplete(
+                loggedExerciseId = exercise.id,
+                updates = updates,
+                completeSetId = completeSetId
+            )
+            val settings = uiState.value.settings
+            if (newlyCompleted != null && !newlyCompleted.isWarmup && settings.autoStartRestTimer) {
+                val rest = DateUtils.resolveRestSeconds(newlyCompleted.restSeconds, exercise.restSeconds, settings.defaultRestSeconds)
+                WorkoutTimerService.startRestTimer(appContext, rest, exercise.name)
+            }
         }
     }
 

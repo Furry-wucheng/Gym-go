@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.gymgo.app.data.prefs.AppThemeMode
+import com.gymgo.app.data.prefs.SetCheckMode
 import com.gymgo.app.data.prefs.SettingsDataStore
 import com.gymgo.app.data.prefs.UserSettings
 import com.gymgo.app.data.prefs.WebDavConfig
@@ -64,6 +65,12 @@ class SettingsViewModel(
     fun setAutoStart(enabled: Boolean) {
         viewModelScope.launch {
             settingsDataStore.setAutoStartRestTimer(enabled)
+        }
+    }
+
+    fun setSetCheckMode(mode: SetCheckMode) {
+        viewModelScope.launch {
+            settingsDataStore.setSetCheckMode(mode)
         }
     }
 

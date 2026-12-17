@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,13 +40,12 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DoorFront
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,7 +77,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -93,12 +100,12 @@ import com.gymgo.app.data.db.LoggedSetEntity
 import com.gymgo.app.data.model.ExerciseType
 import com.gymgo.app.data.model.decodeAlternatives
 import com.gymgo.app.data.model.decodeCardioPreset
+import com.gymgo.app.data.prefs.SetCheckMode
 import com.gymgo.app.domain.DateUtils
 import com.gymgo.app.shortcut.LekeLaunchOutcome
 import com.gymgo.app.shortcut.LekeLauncher
 import com.gymgo.app.shortcut.LekeTarget
 import com.gymgo.app.ui.components.ExerciseWeightRepsSheet
-import com.gymgo.app.ui.components.RestSecondsPickerSheet
 import com.gymgo.app.ui.theme.GymGoTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,6 +115,12 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+
+private data class SetSheetTarget(
+    val item: LoggedExerciseWithSets,
+    val initialSetId: Long?,
+    val completeOnConfirm: Boolean
+)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -131,9 +144,8 @@ fun TodayScreen(
     var swappingExercise by remember { mutableStateOf<LoggedExerciseWithSets?>(null) }
     var confirmDeleteExercise by remember { mutableStateOf<LoggedExerciseWithSets?>(null) }
 
-    // Unified modern bottom sheet: (exerciseItem, initialSelectedSetId or null for "全部未完成")
-    var weightRepsSheetTarget by remember { mutableStateOf<Pair<LoggedExerciseWithSets, Long?>?>(null) }
-    var singleSetRestTarget by remember { mutableStateOf<Pair<LoggedExerciseEntity, LoggedSetEntity>?>(null) }
+    // Unified modern bottom sheet: supports uniform & per-set weight/reps/rest + optional check-on-confirm
+    var weightRepsSheetTarget by remember { mutableStateOf<SetSheetTarget?>(null) }
     var cardioManualTarget by remember { mutableStateOf<Pair<String, LoggedSetEntity>?>(null) }
 
     // Local list state driven smoothly by sh.calvin.reorderable without mid-drag Room jitter
@@ -341,15 +353,20 @@ fun TodayScreen(
                                     canMoveDown = index < localOrder.lastIndex,
                                     dragHandleModifier = handleModifier,
                                     modifier = cardModifier,
-                                    onClickExerciseWeight = { weightRepsSheetTarget = item to null },
+                                    onClickExerciseWeight = {
+                                        weightRepsSheetTarget = SetSheetTarget(item, null, completeOnConfirm = false)
+                                    },
                                     onToggleSet = { set ->
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.toggleSet(item.exercise, set)
+                                        if (state.settings.setCheckMode == SetCheckMode.CONFIRM_DIALOG) {
+                                            weightRepsSheetTarget = SetSheetTarget(item, set.id, completeOnConfirm = true)
+                                        } else {
+                                            viewModel.toggleSet(item.exercise, set)
+                                        }
                                     },
                                     onLongPressSet = { set ->
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        // Directly open unified sheet pre-selected to this set (no intermediate menu!)
-                                        weightRepsSheetTarget = item to set.id
+                                        weightRepsSheetTarget = SetSheetTarget(item, set.id, completeOnConfirm = true)
                                     },
                                     onAddSet = { viewModel.addSet(item.exercise.id) },
                                     onStartRest = {
@@ -423,7 +440,19 @@ fun TodayScreen(
                                 unfocusedContainerColor = colors.surfaceElevated
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { focusState ->
+                                    if (focusState.isFocused) {
+                                        scope.launch {
+                                            delay(300L)
+                                            val lastIdx = lazyListState.layoutInfo.totalItemsCount - 1
+                                            if (lastIdx >= 0) {
+                                                lazyListState.animateScrollToItem(lastIdx)
+                                            }
+                                        }
+                                    }
+                                }
                         )
                     }
                 }
@@ -501,43 +530,36 @@ fun TodayScreen(
         )
     }
 
-    // Unified modern ExerciseWeightRepsSheet (supports both uniform & per-set weights/reps + inline rest/warmup/delete)
-    weightRepsSheetTarget?.let { (item, initialSetId) ->
+    // Unified modern ExerciseWeightRepsSheet (uniform & per-set weight/reps/rest + check-on-confirm)
+    weightRepsSheetTarget?.let { target ->
+        val item = target.item
         ExerciseWeightRepsSheet(
             exerciseName = item.exercise.name,
             repRangeHint = item.exercise.repRange,
             sets = item.sortedSets,
             exerciseRestSeconds = item.exercise.restSeconds,
             defaultRestSeconds = state.settings.defaultRestSeconds,
-            initialSelectedSetId = initialSetId,
+            initialSelectedSetId = target.initialSetId,
+            completeOnConfirm = target.completeOnConfirm,
             onDismiss = { weightRepsSheetTarget = null },
-            onApplyUniform = { w, includeCompleted ->
-                viewModel.updateExerciseWeight(item.exercise.id, w, includeCompleted)
+            onApplyUniform = { w, reps, updateRest, restSec, includeCompleted ->
+                viewModel.updateExerciseWeightAndReps(
+                    loggedExerciseId = item.exercise.id,
+                    weightKg = w,
+                    reps = reps,
+                    updateRest = updateRest,
+                    restSeconds = restSec,
+                    includeCompleted = includeCompleted
+                )
                 weightRepsSheetTarget = null
             },
-            onApplyPerSet = { updates ->
-                viewModel.updateSetsWeightAndReps(updates)
+            onApplyPerSet = { updates, completeSetId ->
+                viewModel.updateSetsAndOptionallyComplete(item.exercise, updates, completeSetId)
                 weightRepsSheetTarget = null
             },
-            onEditSetRest = { set -> singleSetRestTarget = item.exercise to set },
+            onToggleSetCompleted = { set -> viewModel.toggleSet(item.exercise, set) },
             onToggleSetWarmup = { set -> viewModel.toggleSetWarmup(set) },
             onDeleteSet = { set -> viewModel.deleteSet(set) }
-        )
-    }
-
-    singleSetRestTarget?.let { (ex, set) ->
-        val hasExRest = ex.restSeconds > 0
-        val fallbackSec = if (hasExRest) ex.restSeconds else state.settings.defaultRestSeconds
-        val fallbackLabel = if (hasExRest) "跟随动作计划" else "跟随默认兜底"
-        RestSecondsPickerSheet(
-            initialSeconds = set.restSeconds,
-            fallbackSeconds = fallbackSec,
-            fallbackLabel = fallbackLabel,
-            onDismiss = { singleSetRestTarget = null },
-            onConfirm = { sec ->
-                viewModel.updateSetRestSeconds(set, sec)
-                singleSetRestTarget = null
-            }
         )
     }
 
@@ -690,20 +712,20 @@ private fun TodayTopBar(
                     }
                 }
                 if (showLekeShortcuts) {
-                    IconButton(onClick = onOpenLekeDoor, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.DoorFront,
-                            contentDescription = "乐刻开门码",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
                     IconButton(onClick = onOpenLekeScan, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            imageVector = Icons.Rounded.QrCodeScanner,
+                            imageVector = ScanFrameIcon,
                             contentDescription = "乐刻扫一扫",
                             tint = colors.textSecondary,
                             modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(onClick = onOpenLekeDoor, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = "乐刻开门码",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -995,26 +1017,45 @@ private fun StrengthExerciseCard(
 
             Spacer(Modifier.height(6.dp))
 
-            // Row 2: Compact 3-cell metrics strip
+            // Row 2: Compact 3-cell metrics strip (equal height & aligned baselines)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 // Weight × Reps (clickable to open unified uniform/per-set bottom sheet)
-                val repText = ex.repRange.ifBlank { "-" }
+                val distinctReps = workingSets.mapNotNull { it.reps }.distinct()
+                val defaultParsedReps = DateUtils.parseDefaultReps(ex.repRange)
+                val repText = when {
+                    distinctReps.size == 1 && distinctReps.first() != defaultParsedReps -> distinctReps.first().toString()
+                    else -> ex.repRange.ifBlank { distinctReps.firstOrNull()?.toString() ?: "-" }
+                }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = colors.surfaceElevated,
                     modifier = Modifier
                         .weight(1.45f)
+                        .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onClickExerciseWeight)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        Text(if (hasMixedWeights) "分重量 × 次数" else "重量 × 次数", fontSize = 10.sp, color = colors.textMuted)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = if (hasMixedWeights) "分重量 × 次数" else "重量 × 次数",
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
                         Text(
                             text = "$weightSummaryText × $repText",
                             style = MaterialTheme.typography.titleSmall,
+                            lineHeight = 20.sp,
                             fontFamily = FontFamily.Monospace,
                             color = if (primaryWeight != null) colors.textPrimary else colors.accentBlue,
                             maxLines = 1,
@@ -1027,13 +1068,26 @@ private fun StrengthExerciseCard(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = colors.surfaceElevated,
-                    modifier = Modifier.weight(0.6f)
+                    modifier = Modifier
+                        .weight(0.6f)
+                        .fillMaxHeight()
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                        Text("RIR", fontSize = 10.sp, color = colors.textMuted)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "RIR",
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
                         Text(
                             text = ex.targetRir.ifBlank { "-" },
                             style = MaterialTheme.typography.titleSmall,
+                            lineHeight = 20.sp,
                             fontFamily = FontFamily.Monospace,
                             color = colors.textSecondary,
                             maxLines = 1
@@ -1049,14 +1103,25 @@ private fun StrengthExerciseCard(
                     border = BorderStroke(0.5.dp, colors.accentGreen.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .weight(0.85f)
+                        .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onStartRest)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                        Text("组休", fontSize = 10.sp, color = colors.textMuted)
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "组休",
+                            fontSize = 10.sp,
+                            lineHeight = 14.sp,
+                            color = colors.textMuted,
+                            maxLines = 1
+                        )
                         Text(
                             text = "$restLabel ▶",
                             style = MaterialTheme.typography.titleSmall,
+                            lineHeight = 20.sp,
                             fontFamily = FontFamily.Monospace,
                             color = colors.accentGreen,
                             maxLines = 1
@@ -1441,4 +1506,50 @@ private fun SmallBadge(text: String, bg: Color, fg: Color) {
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
         )
     }
+}
+
+/** Hollow 4-corner viewfinder frame with a single horizontal scan line in the center. */
+private val ScanFrameIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ScanFrame",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        val stroke = SolidColor(Color.Black)
+        // Top-left corner
+        path(stroke = stroke, strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(4f, 8.5f)
+            verticalLineTo(6.5f)
+            quadTo(4f, 4f, 6.5f, 4f)
+            horizontalLineTo(8.5f)
+        }
+        // Top-right corner
+        path(stroke = stroke, strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(15.5f, 4f)
+            horizontalLineTo(17.5f)
+            quadTo(20f, 4f, 20f, 6.5f)
+            verticalLineTo(8.5f)
+        }
+        // Bottom-left corner
+        path(stroke = stroke, strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(4f, 15.5f)
+            verticalLineTo(17.5f)
+            quadTo(4f, 20f, 6.5f, 20f)
+            horizontalLineTo(8.5f)
+        }
+        // Bottom-right corner
+        path(stroke = stroke, strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(15.5f, 20f)
+            horizontalLineTo(17.5f)
+            quadTo(20f, 20f, 20f, 17.5f)
+            verticalLineTo(15.5f)
+        }
+        // Center horizontal scan line
+        path(stroke = stroke, strokeLineWidth = 2.1f, strokeLineCap = StrokeCap.Round) {
+            moveTo(4.5f, 12f)
+            horizontalLineTo(19.5f)
+        }
+    }.build()
 }

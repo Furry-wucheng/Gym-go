@@ -3,6 +3,8 @@ package com.gymgo.app
 import com.gymgo.app.data.model.AppJson
 import com.gymgo.app.data.model.PlanCycleJson
 import com.gymgo.app.data.model.PlanStatus
+import com.gymgo.app.data.prefs.SetCheckMode
+import com.gymgo.app.data.repo.WebDavRepository
 import com.gymgo.app.domain.DateUtils
 import com.gymgo.app.domain.ExerciseLibrary
 import com.gymgo.app.domain.MuscleGroup
@@ -112,5 +114,35 @@ class DomainLogicTest {
         assertEquals(90, DateUtils.resolveRestSeconds(null, null, 90))
         assertEquals(listOf(180, 150, 120), DateUtils.parseSetRestSecondsInput("180, 150，120"))
         assertEquals(null, DateUtils.parseSetRestSecondsInput("   "))
+    }
+
+    @Test
+    fun webDavResolveDirUrlAppendsDefaultWithoutDuplicating() {
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/GymGo/",
+            WebDavRepository.resolveDirUrl("https://dav.jianguoyun.com/dav/", "GymGo")
+        )
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/GymGo/",
+            WebDavRepository.resolveDirUrl("https://dav.jianguoyun.com/dav", "GymGo")
+        )
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/GymGo/",
+            WebDavRepository.resolveDirUrl("https://dav.jianguoyun.com/dav/GymGo/", "GymGo")
+        )
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/gymgo/",
+            WebDavRepository.resolveDirUrl("https://dav.jianguoyun.com/dav/gymgo", "GymGo")
+        )
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/backups/GymGo/",
+            WebDavRepository.resolveDirUrl("https://dav.jianguoyun.com/dav/", "/backups/GymGo/")
+        )
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/",
+            WebDavRepository.resolveDirUrl("https://dav.jianguoyun.com/dav/", "  ")
+        )
+        assertEquals(SetCheckMode.QUICK_CHECK, SetCheckMode.fromString(null))
+        assertEquals(SetCheckMode.CONFIRM_DIALOG, SetCheckMode.fromString("CONFIRM_DIALOG"))
     }
 }

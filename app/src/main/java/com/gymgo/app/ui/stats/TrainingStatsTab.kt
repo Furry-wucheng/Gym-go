@@ -29,17 +29,23 @@ import com.gymgo.app.data.model.ExerciseType
 import com.gymgo.app.domain.DateUtils
 import com.gymgo.app.ui.components.DateLineChart
 import com.gymgo.app.ui.components.GymGoChip
+import com.gymgo.app.ui.components.GymGoSegmentedControl
 import com.gymgo.app.ui.components.GymGoSelectField
 import com.gymgo.app.ui.components.LineChartSeries
+import com.gymgo.app.ui.components.MonthlyWorkoutHeatmap
 import com.gymgo.app.ui.components.MuscleVolumeChart
 import com.gymgo.app.ui.components.SearchableOptionSheet
 import com.gymgo.app.ui.components.WorkoutHeatmap
 import com.gymgo.app.ui.theme.GymGoTheme
+import java.time.YearMonth
 
 @Composable
 fun TrainingStatsTab(viewModel: StatsViewModel) {
     val colors = GymGoTheme.colors
     val heatmapRows by viewModel.heatmapRows.collectAsStateWithLifecycle()
+    val heatmapMonthRows by viewModel.heatmapMonthRows.collectAsStateWithLifecycle()
+    val heatmapViewMode by viewModel.heatmapViewMode.collectAsStateWithLifecycle()
+    val selectedHeatmapMonth by viewModel.selectedHeatmapMonth.collectAsStateWithLifecycle()
     val selectedDate by viewModel.selectedHeatmapDate.collectAsStateWithLifecycle()
     val selectedSession by viewModel.selectedHeatmapSession.collectAsStateWithLifecycle()
     val exerciseNames by viewModel.strengthExerciseNames.collectAsStateWithLifecycle()
@@ -52,12 +58,14 @@ fun TrainingStatsTab(viewModel: StatsViewModel) {
     val effectiveExercise = selectedExercise?.takeIf { it in exerciseNames } ?: exerciseNames.firstOrNull()
     var showExerciseSheet by remember { mutableStateOf(false) }
 
-    val activeDaysCount = remember(heatmapRows) {
-        heatmapRows.count { it.strengthSets > 0 || it.cardioSets > 0 }
+    val visibleHeatmapRows = if (heatmapViewMode == HeatmapViewMode.MONTH) heatmapMonthRows else heatmapRows
+    val activeDaysCount = remember(visibleHeatmapRows) {
+        visibleHeatmapRows.count { it.strengthSets > 0 || it.cardioSets > 0 }
     }
-    val totalStrengthSets = remember(heatmapRows) {
-        heatmapRows.sumOf { it.strengthSets }
+    val totalStrengthSets = remember(visibleHeatmapRows) {
+        visibleHeatmapRows.sumOf { it.strengthSets }
     }
+    val currentMonth = remember { YearMonth.from(DateUtils.today()) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -65,15 +73,40 @@ fun TrainingStatsTab(viewModel: StatsViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
+            val heatmapTrailing = if (heatmapViewMode == HeatmapViewMode.MONTH) {
+                val label = if (selectedHeatmapMonth == currentMonth) "本月" else "${selectedHeatmapMonth.monthValue}月"
+                "$label $activeDaysCount 天 · $totalStrengthSets 组"
+            } else {
+                "近一年 $activeDaysCount 天 · $totalStrengthSets 组"
+            }
             StatsCard(
-                title = "年度训练热力图",
-                trailing = "近一年 $activeDaysCount 天 · $totalStrengthSets 组"
+                title = "训练热力图",
+                trailing = heatmapTrailing
             ) {
-                WorkoutHeatmap(
-                    rows = heatmapRows,
-                    selectedDate = selectedDate,
-                    onSelectDate = viewModel::selectHeatmapDate
+                val modes = HeatmapViewMode.entries
+                GymGoSegmentedControl(
+                    options = modes.map { it.label },
+                    selectedIndex = modes.indexOf(heatmapViewMode).coerceAtLeast(0),
+                    onSelect = { idx -> viewModel.selectHeatmapViewMode(modes[idx]) }
                 )
+                Spacer(Modifier.height(10.dp))
+                if (heatmapViewMode == HeatmapViewMode.MONTH) {
+                    MonthlyWorkoutHeatmap(
+                        yearMonth = selectedHeatmapMonth,
+                        rows = heatmapMonthRows,
+                        selectedDate = selectedDate,
+                        onSelectDate = viewModel::selectHeatmapDate,
+                        onPrevMonth = { viewModel.shiftHeatmapMonth(-1) },
+                        onNextMonth = { viewModel.shiftHeatmapMonth(1) },
+                        canGoNext = selectedHeatmapMonth.isBefore(currentMonth)
+                    )
+                } else {
+                    WorkoutHeatmap(
+                        rows = heatmapRows,
+                        selectedDate = selectedDate,
+                        onSelectDate = viewModel::selectHeatmapDate
+                    )
+                }
                 selectedDate?.let { d ->
                     Spacer(Modifier.height(10.dp))
                     Surface(

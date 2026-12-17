@@ -20,7 +20,16 @@ import com.gymgo.app.data.model.decodeSetRestSeconds
 import com.gymgo.app.data.model.encodeCardioPreset
 import com.gymgo.app.domain.DateUtils
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
+
+data class SetDraftUpdate(
+    val setId: Long,
+    val weightKg: Double?,
+    val reps: Int?,
+    val restSeconds: Int?
+)
 
 data class NewExerciseInput(
     val name: String,
@@ -71,6 +80,33 @@ class WorkoutRepository(
             "${w}×${reps}${rir}"
         }
         return "上次 $shortDate: $setsText"
+    }
+
+    fun observeLastSessionSummaries(
+        exerciseNames: List<String>,
+        beforeDate: LocalDate
+    ): Flow<Map<String, String>> {
+        val distinct = exerciseNames.distinct()
+        if (distinct.isEmpty()) return flowOf(emptyMap())
+        val beforeIso = DateUtils.formatIso(beforeDate)
+        return workoutDao.observeCompletedSetsBeforeDate(distinct, beforeIso).map { rows ->
+            val result = mutableMapOf<String, String>()
+            rows.groupBy { it.exerciseName }.forEach { (name, allSets) ->
+                val latestDate = allSets.firstOrNull()?.date ?: return@forEach
+                val latestSets = allSets.takeWhile { it.date == latestDate }.sortedBy { it.setIndex }
+                if (latestSets.isNotEmpty()) {
+                    val shortDate = DateUtils.parseIso(latestDate)?.let { DateUtils.formatShortMd(it) } ?: latestDate
+                    val setsText = latestSets.joinToString(", ") { r ->
+                        val w = r.weightKg?.let { DateUtils.formatWeight(it) } ?: "BW"
+                        val reps = r.reps?.toString() ?: "?"
+                        val rir = r.rir?.let { "@${DateUtils.formatNumber(it)}" } ?: ""
+                        "${w}×${reps}${rir}"
+                    }
+                    result[name] = "上次 $shortDate: $setsText"
+                }
+            }
+            result
+        }
     }
 
     fun observeExerciseHistory(exerciseName: String): Flow<List<ExerciseHistoryRow>> =
@@ -180,15 +216,40 @@ class WorkoutRepository(
         return workoutDao.getSessionById(sessionId)!!
     }
 
+    private suspend fun syncLaterUnstartedPrefills(
+        exerciseName: String,
+        editedDateIso: String,
+        previousLastWeight: Double?
+    ) {
+        val newLastWeight = workoutDao.getLastCompletedWeight(exerciseName, editedDateIso)
+        if (newLastWeight == previousLastWeight || newLastWeight == null) return
+        val laterExercises = workoutDao.getUnstartedExercisesAfterDate(exerciseName, editedDateIso)
+        for (later in laterExercises) {
+            val latestBefore = workoutDao.getLatestCompletedDateBefore(exerciseName, later.date)
+            if (latestBefore != null && latestBefore > editedDateIso) continue
+            val sets = workoutDao.getSetsForExercise(later.id).filter { !it.isWarmup }
+            if (sets.isNotEmpty() && sets.all { it.weightKg == previousLastWeight || it.weightKg == null }) {
+                sets.forEach { s -> workoutDao.updateLoggedSet(s.copy(weightKg = newLastWeight)) }
+            }
+        }
+    }
+
     suspend fun toggleSetCompleted(set: LoggedSetEntity): Boolean {
-        val nowCompleted = !set.completed
-        workoutDao.updateLoggedSet(
-            set.copy(
-                completed = nowCompleted,
-                completedAt = if (nowCompleted) System.currentTimeMillis() else null
+        return db.withTransaction {
+            val meta = workoutDao.getExerciseMeta(set.loggedExerciseId)
+            val prevWeight = meta?.let { workoutDao.getLastCompletedWeight(it.name, it.date) }
+            val nowCompleted = !set.completed
+            workoutDao.updateLoggedSet(
+                set.copy(
+                    completed = nowCompleted,
+                    completedAt = if (nowCompleted) System.currentTimeMillis() else null
+                )
             )
-        )
-        return nowCompleted
+            if (meta != null && !set.isWarmup) {
+                syncLaterUnstartedPrefills(meta.name, meta.date, prevWeight)
+            }
+            nowCompleted
+        }
     }
 
     suspend fun updateSet(set: LoggedSetEntity) {
@@ -220,26 +281,90 @@ class WorkoutRepository(
         weightKg: Double?,
         includeCompleted: Boolean = false
     ) {
+        updateExerciseWeightAndReps(
+            loggedExerciseId = loggedExerciseId,
+            weightKg = weightKg,
+            reps = null,
+            updateRest = false,
+            restSeconds = null,
+            includeCompleted = includeCompleted
+        )
+    }
+
+    suspend fun updateExerciseWeightAndReps(
+        loggedExerciseId: Long,
+        weightKg: Double?,
+        reps: Int? = null,
+        updateRest: Boolean = false,
+        restSeconds: Int? = null,
+        includeCompleted: Boolean = false
+    ) {
         db.withTransaction {
+            val meta = workoutDao.getExerciseMeta(loggedExerciseId)
+            val prevWeight = meta?.let { workoutDao.getLastCompletedWeight(it.name, it.date) }
             val all = workoutDao.getSetsForExercise(loggedExerciseId)
             val targets = if (includeCompleted || all.none { !it.completed && !it.isWarmup }) {
                 all.filter { !it.isWarmup }
             } else {
                 all.filter { !it.completed && !it.isWarmup }
             }
+            val normalizedRest = restSeconds?.takeIf { it > 0 }?.coerceIn(15, 600)
             targets.forEach { s ->
-                workoutDao.updateLoggedSet(s.copy(weightKg = weightKg))
+                workoutDao.updateLoggedSet(
+                    s.copy(
+                        weightKg = weightKg,
+                        reps = reps ?: s.reps,
+                        restSeconds = if (updateRest) normalizedRest else s.restSeconds
+                    )
+                )
+            }
+            if (meta != null) {
+                syncLaterUnstartedPrefills(meta.name, meta.date, prevWeight)
             }
         }
     }
 
-    suspend fun updateSetsWeightAndReps(updates: List<Pair<Long, Pair<Double?, Int?>>>) {
-        if (updates.isEmpty()) return
-        db.withTransaction {
-            updates.forEach { (setId, pair) ->
-                val existing = workoutDao.getSetById(setId) ?: return@forEach
-                workoutDao.updateLoggedSet(existing.copy(weightKg = pair.first, reps = pair.second))
+    /**
+     * Atomically applies per-set draft edits (weight, reps, restSeconds) and optionally marks
+     * [completeSetId] as completed (if not already completed). Returns the newly completed set
+     * when it transitions from uncompleted to completed, or null otherwise.
+     */
+    suspend fun updateSetsAndOptionallyComplete(
+        loggedExerciseId: Long,
+        updates: List<SetDraftUpdate>,
+        completeSetId: Long? = null
+    ): LoggedSetEntity? {
+        if (updates.isEmpty() && completeSetId == null) return null
+        return db.withTransaction {
+            val meta = workoutDao.getExerciseMeta(loggedExerciseId)
+            val prevWeight = meta?.let { workoutDao.getLastCompletedWeight(it.name, it.date) }
+            updates.forEach { u ->
+                val existing = workoutDao.getSetById(u.setId) ?: return@forEach
+                val normalizedRest = u.restSeconds?.takeIf { it > 0 }?.coerceIn(15, 600)
+                workoutDao.updateLoggedSet(
+                    existing.copy(
+                        weightKg = u.weightKg,
+                        reps = u.reps,
+                        restSeconds = normalizedRest
+                    )
+                )
             }
+            var newlyCompleted: LoggedSetEntity? = null
+            if (completeSetId != null) {
+                val target = workoutDao.getSetById(completeSetId)
+                if (target != null && !target.completed) {
+                    val updated = target.copy(
+                        completed = true,
+                        completedAt = System.currentTimeMillis()
+                    )
+                    workoutDao.updateLoggedSet(updated)
+                    newlyCompleted = updated
+                }
+            }
+            if (meta != null) {
+                syncLaterUnstartedPrefills(meta.name, meta.date, prevWeight)
+            }
+            newlyCompleted
         }
     }
 
