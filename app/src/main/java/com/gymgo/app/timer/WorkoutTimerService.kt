@@ -15,12 +15,16 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.gymgo.app.GymGoApplication
+import com.gymgo.app.data.prefs.LiveUpdatePillMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -109,17 +113,22 @@ class WorkoutTimerService : Service() {
     private lateinit var powerManager: PowerManager
     private lateinit var keyguardManager: KeyguardManager
     private var screenReceiverRegistered: Boolean = false
+    @Volatile
+    private var pillMode: LiveUpdatePillMode = LiveUpdatePillMode.UNLOCKED_ONLY
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val active = TimerStateHolder.activeTimer.value ?: return
-            if (active.remainingMs() > 0L && shouldTickPromotedPill()) {
-                notificationManager.notify(
-                    DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
-                    notificationAdapter.buildOngoingNotification(active)
-                )
-                startMonitorLoop(active)
-            }
+            if (active.remainingMs() <= 0L) return
+            if (pillMode != LiveUpdatePillMode.UNLOCKED_ONLY) return
+            // On ACTION_SCREEN_OFF, isInteractive may still read true for a brief moment.
+            val forceScreenOff = intent?.action == Intent.ACTION_SCREEN_OFF
+            val includeShort = shouldIncludeShortCriticalText(forceScreenOff = forceScreenOff)
+            notificationManager.notify(
+                DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
+                notificationAdapter.buildOngoingNotification(active, includeShortCriticalText = includeShort)
+            )
+            startMonitorLoop(active, initialIncludeShort = includeShort)
         }
     }
 
@@ -130,8 +139,30 @@ class WorkoutTimerService : Service() {
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+
+        // Observe setting changes live so toggling pill mode takes effect immediately on an active timer.
+        val settingsDataStore = (application as GymGoApplication).container.settingsDataStore
+        serviceScope.launch {
+            settingsDataStore.settingsFlow
+                .map { it.liveUpdatePillMode }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    pillMode = mode
+                    val active = TimerStateHolder.activeTimer.value
+                    if (isRunning && active != null && active.remainingMs() > 0L) {
+                        val includeShort = shouldIncludeShortCriticalText()
+                        notificationManager.notify(
+                            DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
+                            notificationAdapter.buildOngoingNotification(active, includeShortCriticalText = includeShort)
+                        )
+                        startMonitorLoop(active, initialIncludeShort = includeShort)
+                    }
+                }
+        }
+
         if (Build.VERSION.SDK_INT >= 36) {
             val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
             }
@@ -140,16 +171,13 @@ class WorkoutTimerService : Service() {
         }
     }
 
-    /**
-     * Verified on HyperOS: the collapsed Super Island pill reads static `shortCriticalText` instead
-     * of the native chronometer. Only refresh once per second while awake and unlocked so the pill
-     * ticks live without spamming `notify()` on lockscreen/AOD.
-     */
-    private fun shouldTickPromotedPill(): Boolean {
-        return Build.VERSION.SDK_INT >= 36 &&
-            notificationAdapter.canPostPromoted() &&
-            powerManager.isInteractive &&
-            !keyguardManager.isKeyguardLocked
+    private fun shouldIncludeShortCriticalText(forceScreenOff: Boolean = false): Boolean {
+        if (Build.VERSION.SDK_INT < 36 || !notificationAdapter.canPostPromoted()) return false
+        return when (pillMode) {
+            LiveUpdatePillMode.NATIVE_AOSP -> false
+            LiveUpdatePillMode.ALWAYS_TICK -> true
+            LiveUpdatePillMode.UNLOCKED_ONLY -> !forceScreenOff && powerManager.isInteractive && !keyguardManager.isKeyguardLocked
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -196,7 +224,8 @@ class WorkoutTimerService : Service() {
         scheduleExactAlarm(snapshot)
 
         isRunning = true
-        val notification = notificationAdapter.buildOngoingNotification(snapshot)
+        val includeShort = shouldIncludeShortCriticalText()
+        val notification = notificationAdapter.buildOngoingNotification(snapshot, includeShortCriticalText = includeShort)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
@@ -206,7 +235,7 @@ class WorkoutTimerService : Service() {
         } else {
             startForeground(DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID, notification)
         }
-        startMonitorLoop(snapshot)
+        startMonitorLoop(snapshot, initialIncludeShort = includeShort)
     }
 
     private fun adjustCurrentTimer(deltaMs: Long) {
@@ -222,17 +251,22 @@ class WorkoutTimerService : Service() {
         )
         TimerStateHolder.update(updated)
         scheduleExactAlarm(updated)
+        val includeShort = shouldIncludeShortCriticalText()
         notificationManager.notify(
             DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
-            notificationAdapter.buildOngoingNotification(updated)
+            notificationAdapter.buildOngoingNotification(updated, includeShortCriticalText = includeShort)
         )
-        startMonitorLoop(updated)
+        startMonitorLoop(updated, initialIncludeShort = includeShort)
     }
 
-    private fun startMonitorLoop(snapshot: ActiveTimerSnapshot) {
+    private fun startMonitorLoop(
+        snapshot: ActiveTimerSnapshot,
+        initialIncludeShort: Boolean = shouldIncludeShortCriticalText()
+    ) {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
             var lastNotifiedSec = ((snapshot.remainingMs() + 999L) / 1000L).toInt()
+            var lastIncludedShort = initialIncludeShort
             while (true) {
                 val active = TimerStateHolder.activeTimer.value ?: break
                 if (active.timerId != snapshot.timerId) break
@@ -249,19 +283,20 @@ class WorkoutTimerService : Service() {
                     break
                 }
                 val currentSec = ((remaining + 999L) / 1000L).toInt()
-                val tickPill = shouldTickPromotedPill()
-                if (tickPill && currentSec != lastNotifiedSec) {
+                val includeShort = shouldIncludeShortCriticalText()
+                if (includeShort != lastIncludedShort || (includeShort && currentSec != lastNotifiedSec)) {
+                    lastIncludedShort = includeShort
                     lastNotifiedSec = currentSec
                     notificationManager.notify(
                         DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
-                        notificationAdapter.buildOngoingNotification(active)
+                        notificationAdapter.buildOngoingNotification(active, includeShortCriticalText = includeShort)
                     )
                 }
-                if (tickPill) {
+                if (includeShort) {
                     val msToNextBoundary = ((remaining - 1L) % 1000L) + 15L
                     delay(msToNextBoundary.coerceIn(100L, 1000L))
                 } else {
-                    // SystemUI ticks the native chronometer on lockscreen/AOD; AlarmManager handles Doze wake-up.
+                    // SystemUI ticks the native chronometer; AlarmManager handles Doze wake-up.
                     delay(remaining.coerceAtMost(10_000L))
                 }
             }

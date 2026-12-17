@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -149,40 +150,33 @@ fun GymGoApp(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                ActiveTimerBanner(
-                    timer = activeTimer,
-                    onAdjust = { delta -> WorkoutTimerService.adjustTimer(context, delta) },
-                    onStop = { WorkoutTimerService.stopTimer(context) }
-                )
-                Surface(
-                    color = colors.surface,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.navigationBarsPadding()) {
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.outlineSubtle)
-                        NavigationBar(
-                            containerColor = colors.surface,
-                            tonalElevation = 0.dp,
-                            windowInsets = WindowInsets(0, 0, 0, 0)
-                        ) {
-                            MainTab.entries.forEach { tab ->
-                                val selected = currentTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { currentTab = tab },
-                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                    label = { Text(tab.label) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = colors.accentGreen,
-                                        selectedTextColor = colors.accentGreen,
-                                        indicatorColor = colors.accentGreenContainer,
-                                        unselectedIconColor = colors.textMuted,
-                                        unselectedTextColor = colors.textMuted
-                                    )
+            Surface(
+                color = colors.surface,
+                tonalElevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.navigationBarsPadding()) {
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.outlineSubtle)
+                    NavigationBar(
+                        containerColor = colors.surface,
+                        tonalElevation = 0.dp,
+                        windowInsets = WindowInsets(0, 0, 0, 0)
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = colors.accentGreen,
+                                    selectedTextColor = colors.accentGreen,
+                                    indicatorColor = colors.accentGreenContainer,
+                                    unselectedIconColor = colors.textMuted,
+                                    unselectedTextColor = colors.textMuted
                                 )
-                            }
+                            )
                         }
                     }
                 }
@@ -194,32 +188,44 @@ fun GymGoApp(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottomPadding)
-                .consumeWindowInsets(bottomPadding)
-                .imePadding()
         ) {
-            when (currentTab) {
-                MainTab.TODAY -> TodayScreen(
-                    viewModel = todayVm,
-                    snackbarHostState = snackbarHostState,
-                    onNavigateToPlans = { currentTab = MainTab.PLAN }
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .consumeWindowInsets(bottomPadding)
+                    .imePadding()
+            ) {
+                when (currentTab) {
+                    MainTab.TODAY -> TodayScreen(
+                        viewModel = todayVm,
+                        snackbarHostState = snackbarHostState,
+                        onNavigateToPlans = { currentTab = MainTab.PLAN }
+                    )
 
-                MainTab.PLAN -> PlanListScreen(
-                    viewModel = planVm,
-                    onOpenEditor = { editingId, draft ->
-                        planEditorState = editingId to draft
-                    },
-                    snackbarHostState = snackbarHostState
-                )
+                    MainTab.PLAN -> PlanListScreen(
+                        viewModel = planVm,
+                        onOpenEditor = { editingId, draft ->
+                            planEditorState = editingId to draft
+                        },
+                        snackbarHostState = snackbarHostState
+                    )
 
-                MainTab.STATS -> StatsScreen(viewModel = statsVm)
+                    MainTab.STATS -> StatsScreen(viewModel = statsVm)
 
-                MainTab.SETTINGS -> SettingsScreen(
-                    viewModel = settingsVm,
-                    notificationAdapter = container.timerNotificationAdapter,
-                    snackbarHostState = snackbarHostState
-                )
+                    MainTab.SETTINGS -> SettingsScreen(
+                        viewModel = settingsVm,
+                        notificationAdapter = container.timerNotificationAdapter,
+                        snackbarHostState = snackbarHostState
+                    )
+                }
             }
+            // Float above scrolling content (outside bottomBar) so margins around rounded corners stay transparent.
+            ActiveTimerBanner(
+                timer = activeTimer,
+                onAdjust = { delta -> WorkoutTimerService.adjustTimer(context, delta) },
+                onStop = { WorkoutTimerService.stopTimer(context) },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }

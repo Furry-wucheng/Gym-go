@@ -106,6 +106,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gymgo.app.data.prefs.AppThemeMode
 import com.gymgo.app.data.prefs.DEFAULT_WEBDAV_SUBDIR
+import com.gymgo.app.data.prefs.LiveUpdatePillMode
 import com.gymgo.app.data.prefs.SetCheckMode
 import com.gymgo.app.data.prefs.WebDavConfig
 import com.gymgo.app.data.repo.WebDavRepository
@@ -473,6 +474,27 @@ fun SettingsScreen(
                         badgeColor = if (canPostPromoted) colors.accentGreen else colors.accentAmber,
                         onClick = { openPromotionNotificationSettings(context) }
                     )
+                    SectionDivider()
+                    Column(modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)) {
+                        Text(
+                            text = "实况胶囊刷新模式",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = settings.liveUpdatePillMode.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.textSecondary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val pillModes = LiveUpdatePillMode.entries
+                        GymGoSegmentedControl(
+                            options = pillModes.map { it.label },
+                            selectedIndex = pillModes.indexOf(settings.liveUpdatePillMode).coerceAtLeast(0),
+                            onSelect = { idx -> viewModel.setLiveUpdatePillMode(pillModes[idx]) }
+                        )
+                    }
                 } else {
                     PermissionRow(
                         icon = Icons.Rounded.NotificationsActive,

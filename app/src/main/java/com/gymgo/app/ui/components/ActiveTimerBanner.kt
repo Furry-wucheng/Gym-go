@@ -5,7 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -86,11 +85,11 @@ fun ActiveTimerBanner(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             shape = RoundedCornerShape(16.dp),
             color = bg,
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-            tonalElevation = 4.dp
+            shadowElevation = 6.dp,
+            tonalElevation = 0.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(

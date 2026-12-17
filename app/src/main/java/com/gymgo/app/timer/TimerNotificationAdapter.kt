@@ -18,7 +18,10 @@ import com.gymgo.app.domain.DateUtils
 interface TimerNotificationAdapter {
     fun ensureChannels()
     fun canPostPromoted(): Boolean
-    fun buildOngoingNotification(snapshot: ActiveTimerSnapshot): Notification
+    fun buildOngoingNotification(
+        snapshot: ActiveTimerSnapshot,
+        includeShortCriticalText: Boolean = true
+    ): Notification
     fun buildFinishedNotification(
         label: String,
         mode: TimerMode,
@@ -117,7 +120,10 @@ class DefaultTimerNotificationAdapter(
         }
     }
 
-    override fun buildOngoingNotification(snapshot: ActiveTimerSnapshot): Notification {
+    override fun buildOngoingNotification(
+        snapshot: ActiveTimerSnapshot,
+        includeShortCriticalText: Boolean
+    ): Notification {
         val openAppIntent = PendingIntent.getActivity(
             context,
             0,
@@ -155,11 +161,10 @@ class DefaultTimerNotificationAdapter(
         val body = snapshot.label.ifBlank { "点击返回 GymGo" }
 
         // Android 16/17 (API 36+) native Live Updates path (NO RemoteViews allowed).
-        // Verified on HyperOS: omitting setShortCriticalText() causes the collapsed Super Island pill
-        // to display static contentTitle ("有氧计时") instead of the live chronometer. So we push the
-        // formatted countdown into shortCriticalText, while WorkoutTimerService only ticks notify()
-        // when awake & unlocked (and this channel is IMPORTANCE_DEFAULT + silent) so lockscreen/AOD
-        // never gets spammed.
+        // Some OEMs (e.g., HyperOS) ignore setUsesChronometer(true) in the collapsed Super Island
+        // pill unless shortCriticalText is provided, while AOSP/Pixel render the live chronometer
+        // natively when shortCriticalText is omitted. Caller selects via [includeShortCriticalText]
+        // based on user's LiveUpdatePillMode and current screen/lock state.
         if (Build.VERSION.SDK_INT >= 36) {
             val builder = Notification.Builder(context, CHANNEL_ONGOING_ID)
                 .setSmallIcon(R.drawable.ic_timer_notification)
@@ -174,9 +179,12 @@ class DefaultTimerNotificationAdapter(
                 .setChronometerCountDown(true)
                 .setWhen(snapshot.endWallClockMillis)
                 .setShowWhen(true)
-                .setShortCriticalText(timeChip)
                 .addAction(Notification.Action.Builder(null, "+15秒", plus15Intent).build())
                 .addAction(Notification.Action.Builder(null, "结束", stopIntent).build())
+
+            if (includeShortCriticalText) {
+                builder.setShortCriticalText(timeChip)
+            }
 
             if (canPostPromoted()) {
                 // Android 16 (API 36) reads "android.requestPromotedOngoing"; Android 17 (API 37) also exposes setRequestPromotedOngoing(Boolean)

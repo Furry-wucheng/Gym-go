@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.gymgo.app.data.prefs.AppThemeMode
+import com.gymgo.app.data.prefs.LiveUpdatePillMode
 import com.gymgo.app.data.prefs.SetCheckMode
 import com.gymgo.app.data.prefs.SettingsDataStore
 import com.gymgo.app.data.prefs.UserSettings
@@ -71,6 +72,12 @@ class SettingsViewModel(
     fun setSetCheckMode(mode: SetCheckMode) {
         viewModelScope.launch {
             settingsDataStore.setSetCheckMode(mode)
+        }
+    }
+
+    fun setLiveUpdatePillMode(mode: LiveUpdatePillMode) {
+        viewModelScope.launch {
+            settingsDataStore.setLiveUpdatePillMode(mode)
         }
     }
 

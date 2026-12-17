@@ -34,6 +34,26 @@ enum class SetCheckMode(val label: String, val description: String) {
     }
 }
 
+enum class LiveUpdatePillMode(val label: String, val description: String) {
+    UNLOCKED_ONLY(
+        "锁屏切默认",
+        "亮屏解锁时胶囊每秒跳动；息屏/锁屏切回默认标题（不卡死在旧秒数、不反复弹窗），推荐澎湃 OS"
+    ),
+    ALWAYS_TICK(
+        "始终跳秒",
+        "含息屏/AOD/锁屏在内每秒刷新胶囊（基于静音默认通道，部分机型可能略增耗电或闪动）"
+    ),
+    NATIVE_AOSP(
+        "AOSP 原生",
+        "不传静态短文本、不每秒发通知，完全由系统原生计时器走秒（最省电，推荐原生 Android）"
+    );
+
+    companion object {
+        fun fromString(raw: String?): LiveUpdatePillMode =
+            entries.firstOrNull { it.name == raw } ?: UNLOCKED_ONLY
+    }
+}
+
 const val DEFAULT_WEBDAV_SUBDIR = "GymGo"
 
 data class WebDavConfig(
@@ -52,6 +72,7 @@ const val DEFAULT_LEKE_SCAN_URI = "lekefitness://app.leoao.com/platform/widgetSc
 data class UserSettings(
     val autoStartRestTimer: Boolean = true,
     val setCheckMode: SetCheckMode = SetCheckMode.QUICK_CHECK,
+    val liveUpdatePillMode: LiveUpdatePillMode = LiveUpdatePillMode.UNLOCKED_ONLY,
     val vibrateOnTimerFinish: Boolean = true,
     val soundOnTimerFinish: Boolean = true,
     val defaultRestSeconds: Int = 90,
@@ -69,6 +90,7 @@ class SettingsDataStore(private val context: Context) {
     private object Keys {
         val AUTO_START_REST_TIMER = booleanPreferencesKey("auto_start_rest_timer")
         val SET_CHECK_MODE = stringPreferencesKey("set_check_mode")
+        val LIVE_UPDATE_PILL_MODE = stringPreferencesKey("live_update_pill_mode")
         val VIBRATE_ON_FINISH = booleanPreferencesKey("vibrate_on_timer_finish")
         val SOUND_ON_FINISH = booleanPreferencesKey("sound_on_timer_finish")
         val DEFAULT_REST_SECONDS = intPreferencesKey("default_rest_seconds")
@@ -89,6 +111,7 @@ class SettingsDataStore(private val context: Context) {
         UserSettings(
             autoStartRestTimer = prefs[Keys.AUTO_START_REST_TIMER] ?: true,
             setCheckMode = SetCheckMode.fromString(prefs[Keys.SET_CHECK_MODE]),
+            liveUpdatePillMode = LiveUpdatePillMode.fromString(prefs[Keys.LIVE_UPDATE_PILL_MODE]),
             vibrateOnTimerFinish = prefs[Keys.VIBRATE_ON_FINISH] ?: true,
             soundOnTimerFinish = prefs[Keys.SOUND_ON_FINISH] ?: true,
             defaultRestSeconds = prefs[Keys.DEFAULT_REST_SECONDS] ?: 90,
@@ -116,6 +139,10 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setSetCheckMode(mode: SetCheckMode) {
         context.dataStore.edit { it[Keys.SET_CHECK_MODE] = mode.name }
+    }
+
+    suspend fun setLiveUpdatePillMode(mode: LiveUpdatePillMode) {
+        context.dataStore.edit { it[Keys.LIVE_UPDATE_PILL_MODE] = mode.name }
     }
 
     suspend fun setVibrateOnFinish(enabled: Boolean) {
