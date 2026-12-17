@@ -13,6 +13,7 @@ import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import com.gymgo.app.MainActivity
 import com.gymgo.app.R
+import com.gymgo.app.domain.DateUtils
 
 interface TimerNotificationAdapter {
     fun ensureChannels()
@@ -145,6 +146,8 @@ class DefaultTimerNotificationAdapter(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val remainingSec = ((snapshot.remainingMs() + 999L) / 1000L).toInt()
+        val timeChip = DateUtils.formatDurationMmSs(remainingSec)
         val title = when (snapshot.mode) {
             TimerMode.REST -> "组间休息"
             TimerMode.CARDIO -> "有氧计时"
@@ -152,10 +155,11 @@ class DefaultTimerNotificationAdapter(
         val body = snapshot.label.ifBlank { "点击返回 GymGo" }
 
         // Android 16/17 (API 36+) native Live Updates path (NO RemoteViews allowed).
-        // Intentionally omit setShortCriticalText(): in Android 16, static shortCriticalText
-        // overrides setUsesChronometer(true) in the collapsed status-bar chip/capsule.
-        // Leaving it unset lets SystemUI render and tick the countdown natively from endWallClockMillis
-        // with a single notify() call (zero per-second updates, zero lockscreen/AOD spam).
+        // Verified on HyperOS: omitting setShortCriticalText() causes the collapsed Super Island pill
+        // to display static contentTitle ("有氧计时") instead of the live chronometer. So we push the
+        // formatted countdown into shortCriticalText, while WorkoutTimerService only ticks notify()
+        // when awake & unlocked (and this channel is IMPORTANCE_DEFAULT + silent) so lockscreen/AOD
+        // never gets spammed.
         if (Build.VERSION.SDK_INT >= 36) {
             val builder = Notification.Builder(context, CHANNEL_ONGOING_ID)
                 .setSmallIcon(R.drawable.ic_timer_notification)
@@ -170,6 +174,7 @@ class DefaultTimerNotificationAdapter(
                 .setChronometerCountDown(true)
                 .setWhen(snapshot.endWallClockMillis)
                 .setShowWhen(true)
+                .setShortCriticalText(timeChip)
                 .addAction(Notification.Action.Builder(null, "+15秒", plus15Intent).build())
                 .addAction(Notification.Action.Builder(null, "结束", stopIntent).build())
 

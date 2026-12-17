@@ -1,15 +1,20 @@
 package com.gymgo.app.timer
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -101,12 +106,50 @@ class WorkoutTimerService : Service() {
     private lateinit var notificationAdapter: TimerNotificationAdapter
     private lateinit var alarmManager: AlarmManager
     private lateinit var notificationManager: NotificationManager
+    private lateinit var powerManager: PowerManager
+    private lateinit var keyguardManager: KeyguardManager
+    private var screenReceiverRegistered: Boolean = false
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val active = TimerStateHolder.activeTimer.value ?: return
+            if (active.remainingMs() > 0L && shouldTickPromotedPill()) {
+                notificationManager.notify(
+                    DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
+                    notificationAdapter.buildOngoingNotification(active)
+                )
+                startMonitorLoop(active)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         notificationAdapter = DefaultTimerNotificationAdapter(this).apply { ensureChannels() }
         alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (Build.VERSION.SDK_INT >= 36) {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(this, screenStateReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        }
+    }
+
+    /**
+     * Verified on HyperOS: the collapsed Super Island pill reads static `shortCriticalText` instead
+     * of the native chronometer. Only refresh once per second while awake and unlocked so the pill
+     * ticks live without spamming `notify()` on lockscreen/AOD.
+     */
+    private fun shouldTickPromotedPill(): Boolean {
+        return Build.VERSION.SDK_INT >= 36 &&
+            notificationAdapter.canPostPromoted() &&
+            powerManager.isInteractive &&
+            !keyguardManager.isKeyguardLocked
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -189,6 +232,7 @@ class WorkoutTimerService : Service() {
     private fun startMonitorLoop(snapshot: ActiveTimerSnapshot) {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
+            var lastNotifiedSec = ((snapshot.remainingMs() + 999L) / 1000L).toInt()
             while (true) {
                 val active = TimerStateHolder.activeTimer.value ?: break
                 if (active.timerId != snapshot.timerId) break
@@ -204,9 +248,22 @@ class WorkoutTimerService : Service() {
                     )
                     break
                 }
-                // SystemUI ticks the native chronometer from endWallClockMillis (no per-second notify());
-                // AlarmManager handles exact Doze wake-up, and this loop handles in-process completion.
-                delay(remaining.coerceAtMost(10_000L))
+                val currentSec = ((remaining + 999L) / 1000L).toInt()
+                val tickPill = shouldTickPromotedPill()
+                if (tickPill && currentSec != lastNotifiedSec) {
+                    lastNotifiedSec = currentSec
+                    notificationManager.notify(
+                        DefaultTimerNotificationAdapter.ONGOING_NOTIFICATION_ID,
+                        notificationAdapter.buildOngoingNotification(active)
+                    )
+                }
+                if (tickPill) {
+                    val msToNextBoundary = ((remaining - 1L) % 1000L) + 15L
+                    delay(msToNextBoundary.coerceIn(100L, 1000L))
+                } else {
+                    // SystemUI ticks the native chronometer on lockscreen/AOD; AlarmManager handles Doze wake-up.
+                    delay(remaining.coerceAtMost(10_000L))
+                }
             }
         }
     }
@@ -274,6 +331,10 @@ class WorkoutTimerService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenStateReceiver) }
+            screenReceiverRegistered = false
+        }
         monitorJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
