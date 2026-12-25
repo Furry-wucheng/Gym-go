@@ -452,6 +452,28 @@ fun SettingsScreen(
                 icon = Icons.Rounded.NotificationsActive,
                 iconTint = colors.accentBlue
             ) {
+                if (Build.VERSION.SDK_INT >= 36) {
+                    Text(
+                        text = "实况胶囊刷新模式",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = settings.liveUpdatePillMode.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val pillModes = LiveUpdatePillMode.entries
+                    GymGoSegmentedControl(
+                        options = pillModes.map { it.label },
+                        selectedIndex = pillModes.indexOf(settings.liveUpdatePillMode).coerceAtLeast(0),
+                        onSelect = { idx -> viewModel.setLiveUpdatePillMode(pillModes[idx]) }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SectionDivider()
+                }
                 PermissionRow(
                     icon = Icons.Rounded.Notifications,
                     title = "通知权限",
@@ -474,27 +496,6 @@ fun SettingsScreen(
                         badgeColor = if (canPostPromoted) colors.accentGreen else colors.accentAmber,
                         onClick = { openPromotionNotificationSettings(context) }
                     )
-                    SectionDivider()
-                    Column(modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)) {
-                        Text(
-                            text = "实况胶囊刷新模式",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.textPrimary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = settings.liveUpdatePillMode.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val pillModes = LiveUpdatePillMode.entries
-                        GymGoSegmentedControl(
-                            options = pillModes.map { it.label },
-                            selectedIndex = pillModes.indexOf(settings.liveUpdatePillMode).coerceAtLeast(0),
-                            onSelect = { idx -> viewModel.setLiveUpdatePillMode(pillModes[idx]) }
-                        )
-                    }
                 } else {
                     PermissionRow(
                         icon = Icons.Rounded.NotificationsActive,

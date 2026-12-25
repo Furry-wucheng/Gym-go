@@ -259,11 +259,35 @@ data class AiCardioExercise(
 )
 
 @Serializable
+data class AiMetricPoint(
+    val date: String,
+    val value: Double,
+    val deltaFromPrev: Double? = null,
+    val quality: String? = null,
+    val note: String = ""
+)
+
+@Serializable
+data class AiSleepSummary(
+    val avgHours: Double,
+    val prevPeriodAvgHours: Double? = null,
+    val deltaHours: Double? = null,
+    val minHours: Double,
+    val maxHours: Double,
+    val records: List<AiMetricPoint> = emptyList()
+)
+
+@Serializable
 data class AiBodySummary(
     val weight7DayAvgStart: Double?,
     val weight7DayAvgEnd: Double?,
     val weight7DayAvgDelta: Double?,
+    val weight7DayAvgBaselineDate: String? = null,
+    val weight7DayAvgEndDate: String? = null,
+    val weight7DayAvgBaselineFromPreRange: Boolean = false,
+    val weight7DayAvgSeries: List<AiMetricPoint> = emptyList(),
     val avgSleepHours: Double?,
+    val sleepSummary: AiSleepSummary? = null,
     val measurements: List<AiMetricChange>
 )
 
@@ -277,7 +301,10 @@ data class AiMetricChange(
     val startValue: Double,
     val endDate: String,
     val endValue: Double,
-    val delta: Double
+    val delta: Double,
+    val hasInRangeData: Boolean = true,
+    val baselineFromPreRange: Boolean = false,
+    val points: List<AiMetricPoint> = emptyList()
 )
 
 fun decodeCardioPreset(json: String?): CardioPreset? =

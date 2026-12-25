@@ -1,9 +1,15 @@
 package com.gymgo.app
 
+import com.gymgo.app.data.db.BodyMetricEntity
 import com.gymgo.app.data.model.AppJson
+import com.gymgo.app.data.model.BodySide
+import com.gymgo.app.data.model.MetricCondition
+import com.gymgo.app.data.model.MetricType
 import com.gymgo.app.data.model.PlanCycleJson
 import com.gymgo.app.data.model.PlanStatus
+import com.gymgo.app.data.model.SleepQuality
 import com.gymgo.app.data.prefs.SetCheckMode
+import com.gymgo.app.data.repo.ExportBackupRepository
 import com.gymgo.app.data.repo.WebDavRepository
 import com.gymgo.app.domain.DateUtils
 import com.gymgo.app.domain.ExerciseLibrary
@@ -12,9 +18,11 @@ import com.gymgo.app.domain.SamplePlanProvider
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
 
 class DomainLogicTest {
 
@@ -144,5 +152,77 @@ class DomainLogicTest {
         )
         assertEquals(SetCheckMode.QUICK_CHECK, SetCheckMode.fromString(null))
         assertEquals(SetCheckMode.CONFIRM_DIALOG, SetCheckMode.fromString("CONFIRM_DIALOG"))
+    }
+
+    @Test
+    fun aiBodySummaryShowsBaselineChangesAndChronologicalProgression() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        fun ts(iso: String): Long = DateUtils.localDateStartMillis(LocalDate.parse(iso), zone) + 3600_000L
+
+        val metrics = listOf(
+            // Weight: 3 points inside range [12-19..12-25]
+            BodyMetricEntity(timestamp = ts("2026-12-19"), metricType = MetricType.WEIGHT.name, condition = MetricCondition.FASTED.name, value = 70.6),
+            BodyMetricEntity(timestamp = ts("2026-12-22"), metricType = MetricType.WEIGHT.name, condition = MetricCondition.FASTED.name, value = 70.2),
+            BodyMetricEntity(timestamp = ts("2026-12-25"), metricType = MetricType.WEIGHT.name, condition = MetricCondition.FASTED.name, value = 69.8),
+            // Waist: 1 pre-range baseline + 1 in-range record -> should compare against pre-range baseline
+            BodyMetricEntity(timestamp = ts("2026-12-10"), metricType = MetricType.WAIST.name, condition = MetricCondition.FASTED.name, value = 80.0),
+            BodyMetricEntity(timestamp = ts("2026-12-22"), metricType = MetricType.WAIST.name, condition = MetricCondition.FASTED.name, value = 79.2),
+            // Chest: only 1 record ever inside range -> marked as first record without baseline
+            BodyMetricEntity(timestamp = ts("2026-12-21"), metricType = MetricType.CHEST.name, condition = MetricCondition.RELAXED.name, value = 98.0),
+            // Arm: unchanged vs pre-range baseline -> explicitly reports 持平 rather than single raw number
+            BodyMetricEntity(timestamp = ts("2026-12-08"), metricType = MetricType.ARM.name, side = BodySide.LEFT.name, condition = MetricCondition.RELAXED.name, value = 36.0),
+            BodyMetricEntity(timestamp = ts("2026-12-23"), metricType = MetricType.ARM.name, side = BodySide.LEFT.name, condition = MetricCondition.RELAXED.name, value = 36.0),
+            // Thigh: only pre-range records -> separated into pre-range reference
+            BodyMetricEntity(timestamp = ts("2026-11-20"), metricType = MetricType.THIGH.name, side = BodySide.LEFT.name, condition = MetricCondition.RELAXED.name, value = 55.5),
+            BodyMetricEntity(timestamp = ts("2026-12-05"), metricType = MetricType.THIGH.name, side = BodySide.LEFT.name, condition = MetricCondition.RELAXED.name, value = 56.0),
+            // Sleep: previous period + current period
+            BodyMetricEntity(timestamp = ts("2026-12-14"), metricType = MetricType.SLEEP.name, value = 7.0, quality = SleepQuality.FAIR.name),
+            BodyMetricEntity(timestamp = ts("2026-12-20"), metricType = MetricType.SLEEP.name, value = 7.5, quality = SleepQuality.GOOD.name),
+            BodyMetricEntity(timestamp = ts("2026-12-24"), metricType = MetricType.SLEEP.name, value = 8.0, quality = SleepQuality.GOOD.name)
+        )
+
+        val summary = ExportBackupRepository.buildAiBodySummary(
+            allMetrics = metrics,
+            startDate = LocalDate.of(2026, 12, 19),
+            endDate = LocalDate.of(2026, 12, 25),
+            zoneId = zone
+        )
+
+        // Weight 7-day MA series
+        assertEquals(3, summary.weight7DayAvgSeries.size)
+        assertEquals(70.6, summary.weight7DayAvgStart!!, 0.01)
+        assertEquals(70.2, summary.weight7DayAvgEnd!!, 0.01)
+        assertEquals(-0.4, summary.weight7DayAvgDelta!!, 0.01)
+
+        // Sleep summary with previous period comparison
+        val sleep = summary.sleepSummary
+        assertNotNull(sleep)
+        assertEquals(7.75, sleep!!.avgHours, 0.01)
+        assertEquals(7.0, sleep.prevPeriodAvgHours!!, 0.01)
+        assertEquals(0.75, sleep.deltaHours!!, 0.01)
+        assertEquals(2, sleep.records.size)
+
+        // Waist compares against pre-range baseline
+        val waist = summary.measurements.first { it.metric == MetricType.WAIST.label }
+        assertTrue(waist.hasInRangeData)
+        assertTrue(waist.baselineFromPreRange)
+        assertEquals("2026-12-10", waist.startDate)
+        assertEquals("2026-12-22", waist.endDate)
+        assertEquals(-0.8, waist.delta, 0.01)
+
+        // Thigh is marked as pre-range only
+        val thigh = summary.measurements.first { it.metric == MetricType.THIGH.label }
+        assertFalse(thigh.hasInRangeData)
+        assertEquals(0.5, thigh.delta, 0.01)
+
+        val md = ExportBackupRepository.formatBodySummaryMarkdown(summary, "2026-12-25")
+        assertTrue(md.contains("均重变化：12-19 70.6 → 12-22 70.4 (-0.2) → 12-25 70.2 (-0.2)"))
+        assertTrue(md.contains("变化过程：12-19 70.6 → 12-22 70.2 (-0.4) → 12-25 69.8 (-0.4)"))
+        assertTrue(md.contains("对比期前基准 2026-12-10 → 2026-12-22"))
+        assertTrue(md.contains("持平 0cm"))
+        assertTrue(md.contains("首次记录，暂无更早基准可对比"))
+        assertTrue(md.contains("区间内未复测（期前最近参考）"))
+        assertTrue(md.contains("较上一周期 7h，+45m"))
+        assertTrue(md.contains("逐日记录：12-20 7h 30m(好) → 12-24 8h(好)"))
     }
 }

@@ -16,9 +16,11 @@ import com.gymgo.app.data.model.AiAdherenceSummary
 import com.gymgo.app.data.model.AiBodySummary
 import com.gymgo.app.data.model.AiCardioExercise
 import com.gymgo.app.data.model.AiMetricChange
+import com.gymgo.app.data.model.AiMetricPoint
 import com.gymgo.app.data.model.AiPlanSummary
 import com.gymgo.app.data.model.AiReviewPackageJson
 import com.gymgo.app.data.model.AiSessionSummary
+import com.gymgo.app.data.model.AiSleepSummary
 import com.gymgo.app.data.model.AiStrengthExercise
 import com.gymgo.app.data.model.AppJson
 import com.gymgo.app.data.model.BodyMetricBackup
@@ -33,6 +35,7 @@ import com.gymgo.app.data.model.MetricType
 import com.gymgo.app.data.model.PlanCycleBackup
 import com.gymgo.app.data.model.PlanDayBackup
 import com.gymgo.app.data.model.PlanExerciseBackup
+import com.gymgo.app.data.model.SleepQuality
 import com.gymgo.app.data.model.WorkoutSessionBackup
 import com.gymgo.app.data.model.decodeCardioPreset
 import com.gymgo.app.data.prefs.SettingsDataStore
@@ -44,8 +47,12 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class ExportBackupRepository(
     private val context: Context,
@@ -164,58 +171,11 @@ class ExportBackupRepository(
         }
 
         // Body metrics & sleep
-        val rangeStartMillis = DateUtils.localDateStartMillis(startDate)
-        val endMillis = DateUtils.localDateEndMillis(endDate)
-        val allMetricsUpToEnd = db.bodyMetricDao().getAllMetrics().filter { it.timestamp <= endMillis }
-        val metricStartMillis = DateUtils.localDateStartMillis(startDate.minusDays(7))
-        val maWindowMetrics = allMetricsUpToEnd.filter { it.timestamp >= metricStartMillis }
-
-        // Weight 7-day moving average (prefer FASTED; if none, fall back to all weights)
-        val fastedWeights = maWindowMetrics.filter {
-            it.metricType == MetricType.WEIGHT.name && it.condition == MetricCondition.FASTED.name
-        }
-        val weightSeriesRaw = (if (fastedWeights.isNotEmpty()) fastedWeights else maWindowMetrics.filter { it.metricType == MetricType.WEIGHT.name })
-            .groupBy { DateUtils.millisToLocalDate(it.timestamp) }
-            .mapValues { (_, list) -> list.map { it.value }.average() }
-            .entries.sortedBy { it.key }
-            .map { it.key to it.value }
-        val maSeries = DateUtils.compute7DayMovingAverage(weightSeriesRaw)
-            .filter { !it.first.isBefore(startDate) }
-        val wStart = maSeries.firstOrNull()?.second?.round2()
-        val wEnd = maSeries.lastOrNull()?.second?.round2()
-        val wDelta = if (wStart != null && wEnd != null) (wEnd - wStart).round2() else null
-
-        // Sleep average in range
-        val rangeMetrics = allMetricsUpToEnd.filter { it.timestamp >= rangeStartMillis }
-        val sleepValues = rangeMetrics.filter { it.metricType == MetricType.SLEEP.name }.map { it.value }
-        val avgSleep = sleepValues.takeIf { it.isNotEmpty() }?.average()?.round2()
-
-        // Measurements grouped by (metricType, side, condition): from selected startDate to latest
-        // (falls back to latest pre-range baseline when no entry exists inside the range).
-        val changes = allMetricsUpToEnd
-            .filter { it.metricType != MetricType.SLEEP.name }
-            .groupBy { Triple(it.metricType, it.side, it.condition) }
-            .mapNotNull { (key, list) ->
-                val sorted = list.sortedBy { it.timestamp }
-                val inRange = sorted.filter { it.timestamp >= rangeStartMillis }
-                val first = inRange.firstOrNull() ?: sorted.lastOrNull() ?: return@mapNotNull null
-                val last = inRange.lastOrNull() ?: first
-                val type = runCatching { MetricType.valueOf(key.first) }.getOrNull() ?: return@mapNotNull null
-                val side = runCatching { BodySide.valueOf(key.second) }.getOrDefault(BodySide.NONE)
-                val cond = runCatching { MetricCondition.valueOf(key.third) }.getOrDefault(MetricCondition.NONE)
-                AiMetricChange(
-                    metric = type.label,
-                    side = side.shortLabel,
-                    condition = cond.label,
-                    unit = type.unit,
-                    startDate = DateUtils.formatIso(DateUtils.millisToLocalDate(first.timestamp)),
-                    startValue = first.value.round2(),
-                    endDate = DateUtils.formatIso(DateUtils.millisToLocalDate(last.timestamp)),
-                    endValue = last.value.round2(),
-                    delta = (last.value - first.value).round2()
-                )
-            }
-            .sortedWith(compareBy({ it.metric }, { it.condition }, { it.side }))
+        val bodySummary = buildAiBodySummary(
+            allMetrics = db.bodyMetricDao().getAllMetrics(),
+            startDate = startDate,
+            endDate = endDate
+        )
 
         val fitnessGoal = settingsDataStore.getSettings().fitnessGoal
 
@@ -237,13 +197,7 @@ class ExportBackupRepository(
                 adHocAddedExercises = addedList
             ),
             sessions = sessionSummaries,
-            bodyMetrics = AiBodySummary(
-                weight7DayAvgStart = wStart,
-                weight7DayAvgEnd = wEnd,
-                weight7DayAvgDelta = wDelta,
-                avgSleepHours = avgSleep,
-                measurements = changes
-            )
+            bodyMetrics = bodySummary
         )
     }
 
@@ -285,34 +239,8 @@ class ExportBackupRepository(
         }
         appendLine()
 
-        appendLine("## 3. 身体围度与睡眠")
-        if (pkg.bodyMetrics.weight7DayAvgEnd != null) {
-            val wStart = pkg.bodyMetrics.weight7DayAvgStart
-            val wEnd = pkg.bodyMetrics.weight7DayAvgEnd
-            val wDelta = pkg.bodyMetrics.weight7DayAvgDelta
-            val endStr = "${DateUtils.formatNumber(wEnd)}kg"
-            if (wStart == null || wStart == wEnd || wDelta == 0.0) {
-                appendLine("- 体重 7 日均重：$endStr")
-            } else {
-                val startStr = "${DateUtils.formatNumber(wStart)}kg"
-                val sign = if ((wDelta ?: 0.0) > 0) "+" else ""
-                val deltaStr = wDelta?.let { " ($sign${DateUtils.formatNumber(it)}kg)" } ?: ""
-                appendLine("- 体重 7 日均重：$startStr → $endStr$deltaStr")
-            }
-        }
-        if (pkg.bodyMetrics.avgSleepHours != null) {
-            appendLine("- 平均睡眠：${DateUtils.formatSleepHours(pkg.bodyMetrics.avgSleepHours)}")
-        }
-        pkg.bodyMetrics.measurements.forEach { m ->
-            val sideTag = if (m.side.isNotEmpty()) "(${m.side})" else ""
-            val condTag = if (m.condition.isNotEmpty() && m.condition != "无") "[${m.condition}]" else ""
-            if (m.startDate == m.endDate || m.delta == 0.0) {
-                appendLine("- ${m.metric}$sideTag$condTag：${DateUtils.formatNumber(m.endValue)}${m.unit} (${m.endDate})")
-            } else {
-                val sign = if (m.delta > 0) "+" else ""
-                appendLine("- ${m.metric}$sideTag$condTag：${DateUtils.formatNumber(m.startValue)} → ${DateUtils.formatNumber(m.endValue)}${m.unit} ($sign${DateUtils.formatNumber(m.delta)}, ${m.startDate}~${m.endDate})")
-            }
-        }
+        appendLine("## 3. 身体围度与睡眠 (${pkg.rangeStart} ~ ${pkg.rangeEnd})")
+        append(formatBodySummaryMarkdown(pkg.bodyMetrics, pkg.rangeEnd))
         appendLine()
 
         appendLine("## 4. 上阶段实际训练明细")
@@ -558,9 +486,366 @@ class ExportBackupRepository(
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" / ")
     }
 
-    private fun Double.round2(): Double = String.format(Locale.US, "%.2f", this).toDouble()
-
     companion object {
+        private data class DailyMetricRecord(
+            val date: LocalDate,
+            val value: Double,
+            val quality: String? = null,
+            val note: String = ""
+        )
+
+        fun buildAiBodySummary(
+            allMetrics: List<BodyMetricEntity>,
+            startDate: LocalDate,
+            endDate: LocalDate,
+            zoneId: ZoneId = ZoneId.systemDefault()
+        ): AiBodySummary {
+            val metricsUpToEnd = allMetrics
+                .filter { !DateUtils.millisToLocalDate(it.timestamp, zoneId).isAfter(endDate) }
+                .sortedBy { it.timestamp }
+
+            // 1. Weight 7-day moving average (prefer FASTED if any exist up to endDate)
+            val allWeights = metricsUpToEnd.filter { it.metricType == MetricType.WEIGHT.name }
+            val fastedWeights = allWeights.filter { it.condition == MetricCondition.FASTED.name }
+            val chosenWeights = if (fastedWeights.isNotEmpty()) fastedWeights else allWeights
+            val dailyWeights = chosenWeights
+                .groupBy { DateUtils.millisToLocalDate(it.timestamp, zoneId) }
+                .mapValues { (_, list) -> list.map { it.value }.average() }
+                .entries.sortedBy { it.key }
+                .map { it.key to it.value }
+            val allMa = DateUtils.compute7DayMovingAverage(dailyWeights)
+            val preRangeMa = allMa.filter { it.first.isBefore(startDate) }
+            val inRangeMa = allMa.filter { !it.first.isBefore(startDate) }
+
+            val wBaselineFromPre = inRangeMa.size == 1 && preRangeMa.isNotEmpty()
+            val wBaselinePoint = when {
+                inRangeMa.isEmpty() -> null
+                wBaselineFromPre -> preRangeMa.last()
+                else -> inRangeMa.first()
+            }
+            val wEndPoint = inRangeMa.lastOrNull()
+            val wStart = wBaselinePoint?.second?.round2Value()
+            val wEnd = wEndPoint?.second?.round2Value()
+            val wDelta = if (wStart != null && wEnd != null) (wEnd - wStart).round2Value() else null
+            val wSeriesRaw = buildList {
+                if (wBaselineFromPre && wBaselinePoint != null) add(wBaselinePoint)
+                addAll(inRangeMa)
+            }
+            val wSeries = wSeriesRaw.mapIndexed { idx, (date, value) ->
+                val rounded = value.round2Value()
+                val prev = if (idx > 0) wSeriesRaw[idx - 1].second.round2Value() else null
+                AiMetricPoint(
+                    date = DateUtils.formatIso(date),
+                    value = rounded,
+                    deltaFromPrev = prev?.let { (rounded - it).round2Value() }
+                )
+            }
+
+            // 2. Sleep progression & previous equal-length period comparison
+            val dailySleep = metricsUpToEnd
+                .filter { it.metricType == MetricType.SLEEP.name }
+                .groupBy { DateUtils.millisToLocalDate(it.timestamp, zoneId) }
+                .entries.sortedBy { it.key }
+                .map { (date, list) ->
+                    val latest = list.last()
+                    DailyMetricRecord(
+                        date = date,
+                        value = latest.value,
+                        quality = SleepQuality.fromString(latest.quality)?.label,
+                        note = latest.note.trim()
+                    )
+                }
+            val inRangeSleep = dailySleep.filter { !it.date.isBefore(startDate) }
+            val sleepSummary = if (inRangeSleep.isNotEmpty()) {
+                val avgHours = inRangeSleep.map { it.value }.average().round2Value()
+                val minHours = inRangeSleep.minOf { it.value }.round2Value()
+                val maxHours = inRangeSleep.maxOf { it.value }.round2Value()
+                val rangeDays = ChronoUnit.DAYS.between(startDate, endDate).coerceAtLeast(0L) + 1L
+                val prevStart = startDate.minusDays(rangeDays)
+                val prevEnd = startDate.minusDays(1)
+                val prevSleep = dailySleep.filter { !it.date.isBefore(prevStart) && !it.date.isAfter(prevEnd) }
+                val prevAvg = prevSleep.takeIf { it.isNotEmpty() }?.map { it.value }?.average()?.round2Value()
+                val deltaHours = prevAvg?.let { (avgHours - it).round2Value() }
+                val sleepPoints = inRangeSleep.mapIndexed { idx, rec ->
+                    val rounded = rec.value.round2Value()
+                    val prev = if (idx > 0) inRangeSleep[idx - 1].value.round2Value() else null
+                    AiMetricPoint(
+                        date = DateUtils.formatIso(rec.date),
+                        value = rounded,
+                        deltaFromPrev = prev?.let { (rounded - it).round2Value() },
+                        quality = rec.quality,
+                        note = rec.note
+                    )
+                }
+                AiSleepSummary(
+                    avgHours = avgHours,
+                    prevPeriodAvgHours = prevAvg,
+                    deltaHours = deltaHours,
+                    minHours = minHours,
+                    maxHours = maxHours,
+                    records = sleepPoints
+                )
+            } else {
+                null
+            }
+
+            // 3. Body measurements grouped by (metricType, side, condition)
+            val changes = metricsUpToEnd
+                .filter { it.metricType != MetricType.SLEEP.name }
+                .groupBy { Triple(it.metricType, it.side, it.condition) }
+                .mapNotNull { (key, list) ->
+                    val type = runCatching { MetricType.valueOf(key.first) }.getOrNull() ?: return@mapNotNull null
+                    val side = runCatching { BodySide.valueOf(key.second) }.getOrDefault(BodySide.NONE)
+                    val cond = runCatching { MetricCondition.valueOf(key.third) }.getOrDefault(MetricCondition.NONE)
+                    val daily = list
+                        .groupBy { DateUtils.millisToLocalDate(it.timestamp, zoneId) }
+                        .entries.sortedBy { it.key }
+                        .map { (date, dayList) ->
+                            val latest = dayList.last()
+                            DailyMetricRecord(
+                                date = date,
+                                value = latest.value,
+                                note = latest.note.trim()
+                            )
+                        }
+                    val preRange = daily.filter { it.date.isBefore(startDate) }
+                    val inRange = daily.filter { !it.date.isBefore(startDate) }
+
+                    val hasInRange = inRange.isNotEmpty()
+                    val baselineFromPre: Boolean
+                    val rawPoints: List<DailyMetricRecord>
+
+                    when {
+                        inRange.size >= 2 -> {
+                            baselineFromPre = false
+                            rawPoints = inRange
+                        }
+                        inRange.size == 1 && preRange.isNotEmpty() -> {
+                            baselineFromPre = true
+                            rawPoints = listOf(preRange.last(), inRange.first())
+                        }
+                        inRange.size == 1 -> {
+                            baselineFromPre = false
+                            rawPoints = inRange
+                        }
+                        preRange.size >= 2 -> {
+                            baselineFromPre = true
+                            rawPoints = preRange.takeLast(2)
+                        }
+                        preRange.size == 1 -> {
+                            baselineFromPre = true
+                            rawPoints = preRange
+                        }
+                        else -> return@mapNotNull null
+                    }
+
+                    val first = rawPoints.first()
+                    val last = rawPoints.last()
+                    val startVal = first.value.round2Value()
+                    val endVal = last.value.round2Value()
+                    val points = rawPoints.mapIndexed { idx, rec ->
+                        val rounded = rec.value.round2Value()
+                        val prev = if (idx > 0) rawPoints[idx - 1].value.round2Value() else null
+                        AiMetricPoint(
+                            date = DateUtils.formatIso(rec.date),
+                            value = rounded,
+                            deltaFromPrev = prev?.let { (rounded - it).round2Value() },
+                            note = rec.note
+                        )
+                    }
+
+                    AiMetricChange(
+                        metric = type.label,
+                        side = side.shortLabel,
+                        condition = cond.label,
+                        unit = type.unit,
+                        startDate = DateUtils.formatIso(first.date),
+                        startValue = startVal,
+                        endDate = DateUtils.formatIso(last.date),
+                        endValue = endVal,
+                        delta = (endVal - startVal).round2Value(),
+                        hasInRangeData = hasInRange,
+                        baselineFromPreRange = baselineFromPre,
+                        points = points
+                    )
+                }
+                .sortedWith(compareBy({ !it.hasInRangeData }, { it.metric }, { it.condition }, { it.side }))
+
+            return AiBodySummary(
+                weight7DayAvgStart = wStart,
+                weight7DayAvgEnd = wEnd,
+                weight7DayAvgDelta = wDelta,
+                weight7DayAvgBaselineDate = wBaselinePoint?.first?.let(DateUtils::formatIso),
+                weight7DayAvgEndDate = wEndPoint?.first?.let(DateUtils::formatIso),
+                weight7DayAvgBaselineFromPreRange = wBaselineFromPre,
+                weight7DayAvgSeries = wSeries,
+                avgSleepHours = sleepSummary?.avgHours,
+                sleepSummary = sleepSummary,
+                measurements = changes
+            )
+        }
+
+        fun formatBodySummaryMarkdown(body: AiBodySummary, rangeEnd: String): String = buildString {
+            val refYear = rangeEnd.take(4)
+            var wroteAny = false
+
+            // 1. Weight 7-day moving average
+            val wEnd = body.weight7DayAvgEnd
+            if (wEnd != null) {
+                wroteAny = true
+                val wStart = body.weight7DayAvgStart
+                val wDelta = body.weight7DayAvgDelta
+                val startDate = body.weight7DayAvgBaselineDate
+                val endDate = body.weight7DayAvgEndDate
+                if (wStart != null && wDelta != null && startDate != null && endDate != null && startDate != endDate) {
+                    val scopeLabel = if (body.weight7DayAvgBaselineFromPreRange) {
+                        "对比期前基准 $startDate → $endDate"
+                    } else {
+                        "$startDate ~ $endDate"
+                    }
+                    appendLine(
+                        "- 体重 7 日均重：${DateUtils.formatNumber(wStart)} → ${DateUtils.formatNumber(wEnd)}kg" +
+                            " (${formatSignedDelta(wDelta, "kg")}，$scopeLabel)"
+                    )
+                } else {
+                    val dateTag = endDate?.let { "（$it 首次记录，暂无更早基准可对比）" } ?: ""
+                    appendLine("- 体重 7 日均重：${DateUtils.formatNumber(wEnd)}kg$dateTag")
+                }
+                if (body.weight7DayAvgSeries.size >= 2) {
+                    val seriesStr = body.weight7DayAvgSeries.joinToString(" → ") { pt ->
+                        val d = compactDate(pt.date, refYear)
+                        val deltaPart = pt.deltaFromPrev?.let { " (${formatSignedDelta(it)})" } ?: ""
+                        "$d ${DateUtils.formatNumber(pt.value)}$deltaPart"
+                    }
+                    appendLine("  - 均重变化：$seriesStr")
+                }
+            }
+
+            // 2. Sleep summary & daily records
+            val sleep = body.sleepSummary
+            if (sleep != null) {
+                wroteAny = true
+                val details = buildList {
+                    if (sleep.prevPeriodAvgHours != null && sleep.deltaHours != null) {
+                        add("较上一周期 ${DateUtils.formatSleepHours(sleep.prevPeriodAvgHours)}，${formatSignedSleepDelta(sleep.deltaHours)}")
+                    }
+                    if (sleep.records.size >= 2) {
+                        add("范围 ${DateUtils.formatSleepHours(sleep.minHours)} ~ ${DateUtils.formatSleepHours(sleep.maxHours)}")
+                    }
+                    add("共 ${sleep.records.size} 天")
+                }.joinToString("；")
+                appendLine("- 睡眠时长：均值 ${DateUtils.formatSleepHours(sleep.avgHours)}（$details）")
+                if (sleep.records.isNotEmpty()) {
+                    val dailyStr = sleep.records.joinToString(" → ") { rec ->
+                        val d = compactDate(rec.date, refYear)
+                        val extras = buildList {
+                            rec.quality?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            rec.note.takeIf { it.isNotBlank() }?.let { add(it) }
+                        }.takeIf { it.isNotEmpty() }?.joinToString("，", "(", ")") ?: ""
+                        "$d ${DateUtils.formatSleepHours(rec.value)}$extras"
+                    }
+                    appendLine("  - 逐日记录：$dailyStr")
+                }
+            } else if (body.avgSleepHours != null) {
+                wroteAny = true
+                appendLine("- 平均睡眠：${DateUtils.formatSleepHours(body.avgSleepHours)}")
+            }
+
+            // 3. Measurements inside range vs. pre-range-only reference
+            val inRangeMeasurements = body.measurements.filter { it.hasInRangeData }
+            val preRangeOnlyMeasurements = body.measurements.filter { !it.hasInRangeData }
+
+            inRangeMeasurements.forEach { m ->
+                wroteAny = true
+                val label = formatMetricLabel(m)
+                if (m.startDate == m.endDate) {
+                    appendLine("- $label：${DateUtils.formatNumber(m.endValue)}${m.unit}（${m.endDate} 首次记录，暂无更早基准可对比）")
+                } else {
+                    val rangeTag = if (m.baselineFromPreRange) {
+                        "对比期前基准 ${m.startDate} → ${m.endDate}"
+                    } else {
+                        "${m.startDate} ~ ${m.endDate}"
+                    }
+                    appendLine(
+                        "- $label：${DateUtils.formatNumber(m.startValue)} → ${DateUtils.formatNumber(m.endValue)}${m.unit}" +
+                            " (${formatSignedDelta(m.delta, m.unit)}，$rangeTag)"
+                    )
+                    if (m.points.size >= 3) {
+                        val trail = m.points.joinToString(" → ") { pt ->
+                            val d = compactDate(pt.date, refYear)
+                            val deltaPart = pt.deltaFromPrev?.let { " (${formatSignedDelta(it)})" } ?: ""
+                            val notePart = pt.note.takeIf { it.isNotBlank() }?.let { "[$it]" } ?: ""
+                            "$d ${DateUtils.formatNumber(pt.value)}$deltaPart$notePart"
+                        }
+                        appendLine("  - 变化过程：$trail")
+                    }
+                }
+            }
+
+            if (preRangeOnlyMeasurements.isNotEmpty()) {
+                wroteAny = true
+                appendLine("- 区间内未复测（期前最近参考）：")
+                preRangeOnlyMeasurements.forEach { m ->
+                    val label = formatMetricLabel(m)
+                    if (m.startDate == m.endDate) {
+                        appendLine("  - $label：${DateUtils.formatNumber(m.endValue)}${m.unit}（期前 ${m.endDate}，本区间无新记录）")
+                    } else {
+                        appendLine(
+                            "  - $label：${DateUtils.formatNumber(m.startValue)} → ${DateUtils.formatNumber(m.endValue)}${m.unit}" +
+                                " (${formatSignedDelta(m.delta, m.unit)}，期前 ${m.startDate} ~ ${m.endDate}，本区间无新记录)"
+                        )
+                    }
+                }
+            }
+
+            if (!wroteAny) {
+                appendLine("- 该区间及之前暂无身体围度与睡眠记录。")
+            }
+        }
+
+        private fun formatMetricLabel(m: AiMetricChange): String {
+            val sideTag = if (m.side.isNotEmpty()) "(${m.side})" else ""
+            val condTag = if (m.condition.isNotEmpty() && m.condition != "无" && m.condition != MetricCondition.NONE.label) {
+                "[${m.condition}]"
+            } else {
+                ""
+            }
+            return "${m.metric}$sideTag$condTag"
+        }
+
+        private fun compactDate(isoDate: String, refYear: String): String =
+            if (isoDate.length == 10 && refYear.length == 4 && isoDate.startsWith(refYear)) {
+                isoDate.substring(5)
+            } else {
+                isoDate
+            }
+
+        private fun formatSignedDelta(delta: Double, unit: String = ""): String {
+            val rounded = delta.round2Value()
+            if (rounded == 0.0) return if (unit.isEmpty()) "持平" else "持平 0$unit"
+            val sign = if (rounded > 0.0) "+" else ""
+            return "$sign${DateUtils.formatNumber(rounded)}$unit"
+        }
+
+        private fun formatSignedSleepDelta(deltaHours: Double): String {
+            val totalMinutes = (deltaHours * 60.0).roundToInt()
+            if (totalMinutes == 0) return "持平"
+            val sign = if (totalMinutes > 0) "+" else "-"
+            val absMin = abs(totalMinutes)
+            val h = absMin / 60
+            val m = absMin % 60
+            return when {
+                h > 0 && m > 0 -> "$sign${h}h ${m}m"
+                h > 0 -> "$sign${h}h"
+                else -> "$sign${m}m"
+            }
+        }
+
+        private fun Double.round2Value(): Double {
+            val v = String.format(Locale.US, "%.2f", this).toDouble()
+            return if (v == 0.0) 0.0 else v
+        }
+
         private val MINIMAL_PLAN_TEMPLATE_JSON = """
             {
               "title": "训练计划名称",
